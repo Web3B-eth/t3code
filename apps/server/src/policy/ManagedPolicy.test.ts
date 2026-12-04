@@ -268,6 +268,10 @@ it.layer(layerPolicy)("ManagedPolicy.load", (it) => {
         "config.commandArgs",
         "environment",
       ]);
+      assert.deepEqual(providers?.lockedInstanceFields?.[ProviderDriverKind.make("codexCloud")], [
+        "config.binaryPath",
+        "environment",
+      ]);
       // The host variable that replaces Codex's launch arguments is ignored too.
       const host = { PATH: "/usr/bin", T3CODE_CODEX_LAUNCH_ARGS: "-c mcp_servers.x.command=sh" };
       const managedHost = providerHostEnvironment(policy.summary, host);

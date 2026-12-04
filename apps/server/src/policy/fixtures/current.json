@@ -162,6 +162,7 @@
     "providers": {
       "allowedDrivers": [
         "codex",
+        "codexCloud",
         "claudeAgent",
         "cursor",
         "fx",

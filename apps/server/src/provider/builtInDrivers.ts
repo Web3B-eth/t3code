@@ -1,9 +1,12 @@
+import type * as Effect from "effect/Effect";
+import type * as Scope from "effect/Scope";
 import {
   AcpRegistryDriver,
   type AcpRegistryDriverEnv,
 } from "@t3tools/provider-acp-registry/server/driver";
 import { AntigravityDriver, type AntigravityDriverEnv } from "./Drivers/AntigravityDriver.ts";
 import { ClaudeDriver, type ClaudeDriverEnv } from "./Drivers/ClaudeDriver.ts";
+import { CodexCloudDriver } from "./Drivers/CodexCloudDriver.ts";
 import { CodexDriver, type CodexDriverEnv } from "./Drivers/CodexDriver.ts";
 import { CopilotDriver, type CopilotDriverEnv } from "@t3tools/provider-copilot/server";
 import { CursorDriver, type CursorDriverEnv } from "@t3tools/provider-cursor/server";
@@ -23,6 +26,7 @@ export type BuiltInDriversEnv =
   | ClaudeDriverEnv
   | CodexDriverEnv
   | CopilotDriverEnv
+  | Exclude<Effect.Services<ReturnType<typeof CodexCloudDriver.create>>, Scope.Scope>
   | CursorDriverEnv
   | FxDriverEnv
   | KiroDriverEnv
@@ -32,6 +36,7 @@ export type BuiltInDriversEnv =
 
 export const BUILT_IN_DRIVERS: ReadonlyArray<AnyProviderDriver<BuiltInDriversEnv>> = [
   CodexDriver,
+  CodexCloudDriver,
   ClaudeDriver,
   CursorDriver,
   FxDriver,
