@@ -23,6 +23,11 @@ import { museClient } from "@t3tools/provider-muse/client";
 import { openCodeClient } from "@t3tools/provider-opencode/client";
 import { piClient } from "@t3tools/provider-pi/client";
 import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
+import {
+  CODEX_CLOUD_DRIVER,
+  CODEX_CLOUD_NAME,
+  CodexCloudSettings,
+} from "../provider/CodexCloudProvider.ts";
 
 interface KnownDriver {
   readonly label: string;
@@ -68,6 +73,7 @@ const PIN_BYPASS_FIELDS: ReadonlyMap<
 /** Drivers this build knows, by the names users see; a policy naming any other is refused. */
 const KNOWN_DRIVERS: ReadonlyMap<ProviderDriverKind, KnownDriver> = new Map([
   known("codex", "Codex", CodexSettings),
+  known(CODEX_CLOUD_DRIVER, CODEX_CLOUD_NAME, CodexCloudSettings, false),
   known("claudeAgent", "Claude", ClaudeSettings),
   known("antigravity", "Antigravity", AntigravitySettings),
   ...PACKAGED_CLIENTS.map((client) =>
