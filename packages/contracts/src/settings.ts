@@ -803,6 +803,33 @@ export const CodexSettings = makeProviderSettingsSchema(
 );
 export type CodexSettings = typeof CodexSettings.Type;
 
+export const CodexCloudSettings = makeProviderSettingsSchema(
+  {
+    binaryPath: Schema.optionalKey(TrimmedNonEmptyString).pipe(
+      Schema.annotateKey({
+        title: "Binary path",
+        description: "Path to the Codex binary used by this instance.",
+        providerSettingsForm: { placeholder: "codex", clearWhenEmpty: "omit" },
+      }),
+    ),
+    cloudEnvId: Schema.optionalKey(TrimmedNonEmptyString).pipe(
+      Schema.annotateKey({
+        title: "Cloud environment ID",
+        description:
+          "Optional saved Codex Cloud environment ID. Leave empty to infer the repository from git origin.",
+        providerSettingsForm: { placeholder: "env_...", clearWhenEmpty: "omit" },
+      }),
+    ),
+    cloudEnvIds: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)).pipe(
+      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+    ),
+  },
+  {
+    order: ["binaryPath", "cloudEnvId"],
+  },
+);
+export type CodexCloudSettings = typeof CodexCloudSettings.Type;
+
 const CLAUDE_AUTO_COMPACT_WINDOW_PATTERN = /^(?:|[1-9]\d{5}|1000000)$/;
 
 export const IDLE_COMPACTION_MODES = [

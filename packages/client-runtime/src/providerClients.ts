@@ -1,6 +1,7 @@
 import {
   AntigravitySettings,
   ClaudeSettings,
+  CodexCloudSettings,
   CodexSettings,
   isProviderDriverKind,
   ProviderDriverKind,
@@ -47,6 +48,14 @@ export const providerClients = makeProviderClientRegistry([
     modelFamilies: ["GPT-", "GPT "],
     acpRegistryAgentIds: ["codex-acp"],
     settingsSchema: CodexSettings,
+  },
+  {
+    driverKind: ProviderDriverKind.make("codexCloud"),
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- OpenAI product name
+    label: "Codex Cloud",
+    hasDefaultInstance: false,
+    modelFamilies: ["GPT-", "GPT "],
+    settingsSchema: CodexCloudSettings,
   },
   {
     driverKind: ProviderDriverKind.make("claudeAgent"),
