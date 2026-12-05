@@ -1,5 +1,9 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { type ChatImageAttachment, ProviderInstanceId } from "@t3tools/contracts";
+import {
+  type ChatImageAttachment,
+  type CodexCloudSettings,
+  ProviderInstanceId,
+} from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { buildServerProvider } from "@t3tools/provider-core/server/snapshotProbe";
 import { assert, describe, expect, it } from "@effect/vitest";
@@ -15,7 +19,6 @@ import {
   checkCodexCloudProviderStatus,
   CODEX_CLOUD_DRIVER,
   codexCloudModels,
-  type CodexCloudSettings,
 } from "../../provider/CodexCloudProvider.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import { materializeFixtureInput } from "../testkit/fixtures/shared.ts";

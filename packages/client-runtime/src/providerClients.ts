@@ -1,5 +1,10 @@
 import { isProviderDriverKind, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import { AntigravitySettings, ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
+import {
+  AntigravitySettings,
+  ClaudeSettings,
+  CodexCloudSettings,
+  CodexSettings,
+} from "@t3tools/contracts/settings";
 import { acpRegistryClient } from "@t3tools/provider-acp-registry/client";
 import { makeProviderClientRegistry, type ProviderIcon } from "@t3tools/provider-core/client";
 import { modelShortName } from "@t3tools/provider-core/modelShortName";
@@ -50,6 +55,14 @@ export const providerClients = makeProviderClientRegistry([
     modelFamilies: ["GPT-", "GPT "],
     acpRegistryAgentIds: ["codex-acp"],
     settingsSchema: CodexSettings,
+  },
+  {
+    driverKind: ProviderDriverKind.make("codexCloud"),
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- OpenAI product name
+    label: "Codex Cloud",
+    hasDefaultInstance: false,
+    modelFamilies: ["GPT-", "GPT "],
+    settingsSchema: CodexCloudSettings,
   },
   {
     driverKind: ProviderDriverKind.make("claudeAgent"),

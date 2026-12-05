@@ -14,6 +14,7 @@ import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
   AntigravitySettings,
   ClaudeSettings,
+  CodexCloudSettings,
   CodexSettings,
   disallowedProviderMessage,
   resolveProviderInstanceEnabled,
@@ -28,11 +29,7 @@ import { museClient } from "@t3tools/provider-muse/client";
 import { openCodeClient } from "@t3tools/provider-opencode/client";
 import { piClient } from "@t3tools/provider-pi/client";
 import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
-import {
-  CODEX_CLOUD_DRIVER,
-  CODEX_CLOUD_NAME,
-  CodexCloudSettings,
-} from "../provider/CodexCloudProvider.ts";
+import { CODEX_CLOUD_DRIVER, CODEX_CLOUD_NAME } from "../provider/CodexCloudProvider.ts";
 
 interface KnownDriver {
   readonly label: string;
