@@ -1,6 +1,6 @@
 import {
+  type CodexCloudSettings,
   ProviderDriverKind,
-  TrimmedNonEmptyString,
   type ModelSelection,
   type ServerProviderModel,
 } from "@t3tools/contracts";
@@ -15,7 +15,6 @@ import {
 } from "@t3tools/provider-core/server/snapshotProbe";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
 import { ChildProcess } from "effect/process";
 
 export const CODEX_CLOUD_DRIVER = ProviderDriverKind.make("codexCloud");
@@ -23,13 +22,6 @@ export const CODEX_CLOUD_NAME = "Codex Cloud";
 export const CODEX_CLOUD_DEFAULT_MODEL = "Default";
 const CLOUD_ENV_OPTION = "cloudEnv";
 const INFER_ENVIRONMENT = "infer-from-repository";
-
-export const CodexCloudSettings = Schema.Struct({
-  binaryPath: Schema.optionalKey(TrimmedNonEmptyString),
-  cloudEnvId: Schema.optionalKey(TrimmedNonEmptyString),
-  cloudEnvIds: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
-});
-export type CodexCloudSettings = typeof CodexCloudSettings.Type;
 
 function environmentChoices(config: CodexCloudSettings) {
   return [
