@@ -1,4 +1,4 @@
-import { ProviderDriverKind, TextGenerationError } from "@t3tools/contracts";
+import { CodexCloudSettings, ProviderDriverKind, TextGenerationError } from "@t3tools/contracts";
 import {
   defaultProviderContinuationIdentity,
   type ProviderDriverCreateInput,
@@ -23,7 +23,6 @@ import {
   CODEX_CLOUD_NAME,
   checkCodexCloudProviderStatus,
   codexCloudModels,
-  CodexCloudSettings,
 } from "../CodexCloudProvider.ts";
 import { ProviderDriverError } from "../Errors.ts";
 

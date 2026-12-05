@@ -1,4 +1,5 @@
 import {
+  type CodexCloudSettings,
   ProviderSetupError,
   ProviderThreadId,
   type OrchestrationV2ProviderCapabilities,
@@ -28,7 +29,6 @@ import {
   CODEX_CLOUD_DEFAULT_MODEL,
   CODEX_CLOUD_DRIVER as driver,
   codexCloudEnvironment,
-  type CodexCloudSettings,
 } from "../../provider/CodexCloudProvider.ts";
 import { CloudThreadId, decodeCodexCloudLine, projectCodexCloudItem } from "./codexCloudJsonl.ts";
 
