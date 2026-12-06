@@ -5,6 +5,7 @@ import {
   type ServerProviderModel,
 } from "@t3tools/contracts";
 import type { ProviderCatalog } from "@t3tools/provider-core/server/ModelCatalog";
+import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import {
   buildSelectOptionDescriptor,
   isCommandMissingCause,
@@ -13,15 +14,119 @@ import {
   spawnAndCollect,
   type ProviderProbeResult,
 } from "@t3tools/provider-core/server/snapshotProbe";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import { ChildProcess } from "effect/process";
+import type * as CodexSchema from "effect-codex-app-server/schema";
+
+import { withCodexAppServerClient } from "./CodexProvider.ts";
 
 export const CODEX_CLOUD_DRIVER = ProviderDriverKind.make("codexCloud");
 export const CODEX_CLOUD_NAME = "Codex Cloud";
 export const CODEX_CLOUD_DEFAULT_MODEL = "Default";
 const CLOUD_ENV_OPTION = "cloudEnv";
 const INFER_ENVIRONMENT = "infer-from-repository";
+
+export interface CodexCloudCatalogModel {
+  readonly slug: string;
+  readonly name: string;
+}
+
+const CodexModelsCache = Schema.Struct({
+  models: Schema.Array(
+    Schema.Struct({
+      slug: Schema.NonEmptyString,
+      display_name: Schema.optionalKey(Schema.String),
+      visibility: Schema.optionalKey(Schema.String),
+      priority: Schema.optionalKey(Schema.Number),
+    }),
+  ),
+});
+const decodeCodexModelsCache = Schema.decodeUnknownOption(Schema.fromJsonString(CodexModelsCache));
+
+export const readCodexModelsCache = Effect.fn("CodexCloudProvider.readModelsCache")(function* (
+  environment: NodeJS.ProcessEnv,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const homeDir = yield* HostProcess.HomeDirectory;
+  const configuredHome = environment.CODEX_HOME?.trim();
+  const codexHome = configuredHome
+    ? expandHomePath(configuredHome, homeDir)
+    : path.join(homeDir, ".codex");
+  const raw = yield* fs
+    .readFileString(path.join(codexHome, "models_cache.json"))
+    .pipe(Effect.option);
+  return Option.flatMap(raw, decodeCodexModelsCache).pipe(
+    Option.map((cache): ReadonlyArray<CodexCloudCatalogModel> =>
+      cache.models
+        .filter((model) => model.visibility !== "hide")
+        .toSorted(
+          (left, right) =>
+            (left.priority ?? Number.MAX_SAFE_INTEGER) -
+            (right.priority ?? Number.MAX_SAFE_INTEGER),
+        )
+        .map((model) => ({
+          slug: model.slug,
+          name: model.display_name?.trim() || model.slug,
+        })),
+    ),
+    Option.getOrElse((): ReadonlyArray<CodexCloudCatalogModel> => []),
+  );
+});
+
+const discoverCodexAppServerModels = Effect.fn("CodexCloudProvider.discoverAppServerModels")(
+  function* (input: {
+    readonly binaryPath: string;
+    readonly cwd: string;
+    readonly environment: NodeJS.ProcessEnv;
+  }) {
+    const { client } = yield* withCodexAppServerClient({
+      binaryPath: input.binaryPath,
+      cwd: input.cwd,
+      environment: input.environment,
+    });
+    const models: CodexCloudCatalogModel[] = [];
+    let cursor: string | null | undefined = undefined;
+    do {
+      const response: CodexSchema.V2ModelListResponse = yield* client.request(
+        "model/list",
+        cursor ? { cursor } : {},
+      );
+      for (const model of response.data) {
+        if (model.hidden) continue;
+        models.push({
+          slug: model.model,
+          name: model.displayName.trim() || model.model,
+        });
+      }
+      cursor = response.nextCursor;
+    } while (cursor);
+    return models;
+  },
+);
+
+export const discoverCodexCloudModels = Effect.fn("CodexCloudProvider.discoverModels")(
+  function* (input: {
+    readonly binaryPath: string;
+    readonly cwd: string;
+    readonly environment: NodeJS.ProcessEnv;
+  }) {
+    const cached = yield* readCodexModelsCache(input.environment);
+    if (cached.length > 0) return cached;
+    return yield* discoverCodexAppServerModels(input).pipe(
+      Effect.scoped,
+      Effect.timeoutOption("5 seconds"),
+      Effect.orElseSucceed(() => Option.none<ReadonlyArray<CodexCloudCatalogModel>>()),
+      Effect.map(Option.getOrElse((): ReadonlyArray<CodexCloudCatalogModel> => [])),
+    );
+  },
+);
 
 function environmentChoices(config: CodexCloudSettings) {
   return [
@@ -39,6 +144,7 @@ export function codexCloudEnvironment(config: CodexCloudSettings, selection: Mod
 export function codexCloudModels(
   config: CodexCloudSettings,
   catalog: ProviderCatalog | undefined,
+  discoveredModels?: ReadonlyArray<CodexCloudCatalogModel>,
 ): ReadonlyArray<ServerProviderModel> {
   const options = buildSelectOptionDescriptor({
     id: CLOUD_ENV_OPTION,
@@ -57,7 +163,14 @@ export function codexCloudModels(
     ],
   });
   const capabilities = { optionDescriptors: [options] };
-  return [
+  const sourceModels =
+    discoveredModels && discoveredModels.length > 0
+      ? discoveredModels
+      : (catalog?.models ?? [])
+          .filter((model) => model.status === "current")
+          .map(({ slug, name }) => ({ slug, name }));
+  const seen = new Set<string>([CODEX_CLOUD_DEFAULT_MODEL]);
+  const models: ServerProviderModel[] = [
     {
       slug: CODEX_CLOUD_DEFAULT_MODEL,
       name: "Cloud default",
@@ -65,10 +178,13 @@ export function codexCloudModels(
       isDefault: true,
       capabilities,
     },
-    ...(catalog?.models ?? [])
-      .filter((model) => model.status === "current")
-      .map(({ slug, name }) => ({ slug, name, isCustom: false, capabilities })),
   ];
+  for (const { slug, name } of sourceModels) {
+    if (seen.has(slug)) continue;
+    seen.add(slug);
+    models.push({ slug, name, isCustom: false, capabilities });
+  }
+  return models;
 }
 
 export const checkCodexCloudProviderStatus = Effect.fn("CodexCloudProvider.checkStatus")(function* (
