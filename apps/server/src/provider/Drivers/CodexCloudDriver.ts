@@ -14,15 +14,21 @@ import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textG
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 
+import { ServerConfig } from "../../config.ts";
 import { createCodexCloudAdapterV2 } from "../../orchestration-v2/Adapters/CodexCloudAdapterV2.ts";
 import {
   CODEX_CLOUD_DRIVER,
   CODEX_CLOUD_NAME,
   checkCodexCloudProviderStatus,
   codexCloudModels,
+  discoverCodexCloudModels,
+  readCodexModelsCache,
+  type CodexCloudCatalogModel,
 } from "../CodexCloudProvider.ts";
 import { ProviderDriverError } from "../Errors.ts";
 
@@ -59,10 +65,11 @@ export const CodexCloudDriver = {
       environment,
       yield* HostProcess.Environment,
     );
-    const binaryPath = expandHomePath(
-      config.binaryPath ?? "codex",
-      yield* HostProcess.HomeDirectory,
-    );
+    const homeDir = yield* HostProcess.HomeDirectory;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const pathService = yield* Path.Path;
+    const { cwd: serverCwd } = yield* ServerConfig;
+    const binaryPath = expandHomePath(config.binaryPath ?? "codex", homeDir);
     const catalog = yield* ModelCatalog.ModelCatalog;
     const codexCatalog = catalog.current(ProviderDriverKind.make("codex"));
     const continuationIdentity = defaultProviderContinuationIdentity({
@@ -78,6 +85,7 @@ export const CodexCloudDriver = {
     });
     const makeSnapshot = Effect.fn("CodexCloudDriver.snapshot")(function* (
       probe: Parameters<typeof buildServerProvider>[0]["probe"],
+      discoveredModels?: ReadonlyArray<CodexCloudCatalogModel>,
     ) {
       return {
         ...stamp(
@@ -91,16 +99,29 @@ export const CodexCloudDriver = {
             checkedAt: DateTime.formatIso(yield* DateTime.now),
             enabled,
             probe,
-            models: codexCloudModels(config, yield* codexCatalog),
+            models: codexCloudModels(config, yield* codexCatalog, discoveredModels),
           }),
         ),
         supportsTextGeneration: false,
       };
     });
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const check = checkCodexCloudProviderStatus(binaryPath, processEnv).pipe(
-      Effect.flatMap(makeSnapshot),
+    const check = Effect.gen(function* () {
+      const probe = yield* checkCodexCloudProviderStatus(binaryPath, processEnv);
+      const discovered =
+        probe.status === "ready"
+          ? yield* discoverCodexCloudModels({
+              binaryPath,
+              cwd: serverCwd,
+              environment: processEnv,
+            })
+          : yield* readCodexModelsCache(processEnv);
+      return yield* makeSnapshot(probe, discovered);
+    }).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, pathService),
+      Effect.provideService(HostProcess.HomeDirectory, homeDir),
     );
     const snapshot = yield* makeManagedServerProvider({
       resolveMaintenance: () =>
@@ -114,12 +135,22 @@ export const CodexCloudDriver = {
       streamSettings: Stream.empty,
       haveSettingsChanged: () => false,
       initialSnapshot: () =>
-        makeSnapshot({
-          installed: false,
-          version: null,
-          status: "warning",
-          auth: { status: "unknown" },
-        }),
+        readCodexModelsCache(processEnv).pipe(
+          Effect.flatMap((cached) =>
+            makeSnapshot(
+              {
+                installed: false,
+                version: null,
+                status: "warning",
+                auth: { status: "unknown" },
+              },
+              cached,
+            ),
+          ),
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, pathService),
+          Effect.provideService(HostProcess.HomeDirectory, homeDir),
+        ),
       checkProvider: check,
     }).pipe(
       Effect.mapError(
