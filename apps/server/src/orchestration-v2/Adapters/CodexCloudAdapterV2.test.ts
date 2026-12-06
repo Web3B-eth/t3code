@@ -19,6 +19,7 @@ import {
   checkCodexCloudProviderStatus,
   CODEX_CLOUD_DRIVER,
   codexCloudModels,
+  readCodexModelsCache,
 } from "../../provider/CodexCloudProvider.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import { materializeFixtureInput } from "../testkit/fixtures/shared.ts";
@@ -403,6 +404,39 @@ describe("Codex Cloud exec", () => {
           auth: { status: "authenticated" },
           version: "0.176.0-alpha.1",
         });
+      }).pipe(Effect.scoped, Effect.provide(services)),
+  );
+
+  it.live(
+    "prefers visible models from CODEX_HOME/models_cache.json in priority order over the static catalog",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const codexHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-models-cache-" });
+        yield* fs.writeFileString(
+          path.join(codexHome, "models_cache.json"),
+          JSON.stringify({
+            models: [
+              {
+                slug: "gpt-6.2-astra",
+                display_name: "GPT-6.2-Astra",
+                visibility: "list",
+                priority: 2,
+              },
+              { slug: "hidden-internal", display_name: "Hidden", visibility: "hide", priority: 0 },
+              { slug: "gpt-6.2-sol", display_name: "GPT-6.2-Sol", visibility: "list", priority: 1 },
+            ],
+          }),
+        );
+        const cached = yield* readCodexModelsCache({ CODEX_HOME: codexHome });
+        const models = codexCloudModels({}, undefined, cached);
+        expect(models.map(({ slug, name }) => ({ slug, name }))).toEqual([
+          { slug: "Default", name: "Cloud default" },
+          { slug: "gpt-6.2-sol", name: "GPT-6.2-Sol" },
+          { slug: "gpt-6.2-astra", name: "GPT-6.2-Astra" },
+        ]);
+        expect(models[1]?.capabilities?.optionDescriptors?.[0]?.id).toBe("cloudEnv");
       }).pipe(Effect.scoped, Effect.provide(services)),
   );
 });
