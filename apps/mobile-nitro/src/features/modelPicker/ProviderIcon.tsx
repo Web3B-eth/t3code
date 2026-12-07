@@ -85,7 +85,9 @@ export const ProviderIcon = memo(function ProviderIcon(props: {
       />
     );
   }
-  const icon = providerIcons[props.driver];
+  const icon =
+    providerIcons[props.driver] ??
+    (props.driver === "codexCloud" ? providerIcons.codex : undefined);
   if (icon === undefined) {
     return <Icon name="cpu" size={props.size} color={theme.secondary} opacity={props.opacity} />;
   }

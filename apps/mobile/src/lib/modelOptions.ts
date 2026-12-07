@@ -80,6 +80,8 @@ function providerDisplayLabel(provider: {
 }): string {
   if (provider.displayName) return provider.displayName;
   if (provider.driver === "codex") return "Codex";
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- OpenAI product name
+  if (provider.driver === "codexCloud") return "Codex Cloud";
   if (provider.driver === "claudeAgent") return "Claude";
   if (provider.driver === "pi") return "Pi";
   return provider.instanceId;
