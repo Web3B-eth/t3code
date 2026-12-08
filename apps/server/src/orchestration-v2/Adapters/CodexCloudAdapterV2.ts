@@ -126,6 +126,12 @@ const capabilities = (supportsInterrupt: boolean): OrchestrationV2ProviderCapabi
 
 const selectionChangeMessage = "Start a new thread to change the Codex Cloud model or environment.";
 const isCloudThreadId = Schema.is(CloudThreadId);
+const isCloudStreamDisconnectError = (message: string | undefined) =>
+  message !== undefined && /app-server stream disconnected|cloud stream ended/iu.test(message);
+const cloudStreamDisconnectReason = (cloudThreadId: string | null | undefined) =>
+  cloudThreadId
+    ? `Disconnected from Codex Cloud while running. Thread ${cloudThreadId} may still finish in Codex Cloud, though T3 Code cannot fetch missed output. Check Codex Cloud or send a follow-up to resume.`
+    : "Disconnected from Codex Cloud while running. The turn may still finish in Codex Cloud, though T3 Code cannot fetch missed output.";
 const turnFailure = (message: string) =>
   makeProviderFailure({
     message,
@@ -459,12 +465,26 @@ export const createCodexCloudAdapterV2 = Effect.fn("CodexCloudAdapterV2.create")
           const stderr = result._tag === "Success" ? result.success.stderr : "";
           const cliError = /^Error:\s*(.+)$/mu.exec(stderr)?.[1];
           // An interrupted Cloud turn exits with code 1 and has no JSONL terminal event.
-          const interrupted =
+          const userInterrupted =
             control.stopping &&
             !complete &&
             failed === undefined &&
-            cliError === undefined &&
+            (cliError === undefined || isCloudStreamDisconnectError(cliError)) &&
             (exitCode === 1 || exitCode === 0);
+          // Sleep or network drops end the exec --cloud stream while the remote turn may keep running.
+          const streamDisconnected =
+            !control.stopping &&
+            !complete &&
+            sawThread &&
+            control.started &&
+            !malformed &&
+            failed === undefined &&
+            result._tag === "Success" &&
+            (isCloudStreamDisconnectError(cliError) ||
+              (cliError === undefined &&
+                (isCloudStreamDisconnectError(streamError) ||
+                  (streamError === undefined && exitCode === 0))));
+          const interrupted = userInterrupted || streamDisconnected;
           const success =
             complete !== undefined &&
             sawThread &&
@@ -563,7 +583,14 @@ export const createCodexCloudAdapterV2 = Effect.fn("CodexCloudAdapterV2.create")
               failureItemOrdinal: items.size + 1,
             });
           } else {
-            yield* emit({ ...terminal, status, failure: null });
+            yield* emit({
+              ...terminal,
+              status,
+              failure: null,
+              ...(streamDisconnected
+                ? { reason: cloudStreamDisconnectReason(thread.nativeThreadRef?.nativeId) }
+                : {}),
+            });
           }
         });
         yield* Effect.forkIn(run, scope, { startImmediately: true });
