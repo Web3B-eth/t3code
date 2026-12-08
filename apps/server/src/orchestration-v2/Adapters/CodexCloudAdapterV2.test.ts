@@ -54,10 +54,23 @@ if (args[0] === "login") {
 const prompt = fs.readFileSync(0, "utf8");
 fs.appendFileSync(process.env.TEST_CODEX_INVOCATIONS, JSON.stringify({ args, prompt, cwd: process.cwd() }) + "\n");
 const emit = (event) => console.log(JSON.stringify(event));
+if (prompt === "disconnect-before-start") {
+  console.error("Error: app-server stream disconnected: Cloud stream ended. Reopen the conversation to reconnect.");
+  process.exitCode = 1;
+  return;
+}
 emit({ type: "thread.started", thread_id: "${UUID}" });
 emit({ type: "turn.started" });
 const command = { id: "item_0", type: "command_execution", command: "pwd", aggregated_output: "", exit_code: null };
 emit({ type: "item.started", item: { ...command, status: "in_progress" } });
+if (prompt === "disconnect") {
+  console.error("Error: app-server stream disconnected: Cloud stream ended. Reopen the conversation to reconnect.");
+  process.exitCode = 1;
+  return;
+}
+if (prompt === "disconnect-eof") {
+  return;
+}
 if (prompt === "interrupt") {
   const keepAlive = setInterval(() => {}, 2147483647);
   process.on("SIGINT", () => {
@@ -291,12 +304,29 @@ describe("Codex Cloud exec", () => {
       prompt: "approval",
       message: "waiting for approval or user input",
       failureClass: "permission_error",
+      expectsThread: true,
     },
-    { prompt: "failure", message: "Usage limit reached", failureClass: "usage_limit" },
-    { prompt: "malformed", message: "emitted malformed JSONL", failureClass: "provider_error" },
+    {
+      prompt: "failure",
+      message: "Usage limit reached",
+      failureClass: "usage_limit",
+      expectsThread: true,
+    },
+    {
+      prompt: "malformed",
+      message: "emitted malformed JSONL",
+      failureClass: "provider_error",
+      expectsThread: true,
+    },
+    {
+      prompt: "disconnect-before-start",
+      message: "Cloud stream ended",
+      failureClass: "provider_error",
+      expectsThread: false,
+    },
   ])(
     "settles a Cloud $prompt exit with an actionable failure",
-    ({ prompt, message, failureClass }) =>
+    ({ prompt, message, failureClass, expectsThread }) =>
       Effect.gen(function* () {
         const { projection, invocations } = yield* runScenario({
           name: `codex-cloud-${prompt}`,
@@ -308,14 +338,47 @@ describe("Codex Cloud exec", () => {
           class: failureClass,
           message: expect.stringContaining(message),
         });
-        expect(projection.providerThreads[0]?.nativeThreadRef?.nativeId).toBe(UUID);
-        expect(projection.turnItems.find((item) => item.type === "command_execution")?.status).toBe(
-          "interrupted",
+        expect(projection.providerThreads[0]?.nativeThreadRef?.nativeId).toBe(
+          expectsThread ? UUID : undefined,
         );
+        if (expectsThread) {
+          expect(
+            projection.turnItems.find((item) => item.type === "command_execution")?.status,
+          ).toBe("interrupted");
+        }
         expect(yield* invocations).toMatchObject([
           {
             args: ["exec", "--cloud", "--model=fixture-model", "--json", "--", "-"],
           },
+        ]);
+      }).pipe(Effect.scoped, Effect.provide(services)),
+  );
+
+  it.live.each(["disconnect", "disconnect-eof"] as const)(
+    "settles a mid-turn Cloud %s as interrupted and keeps the thread resumable",
+    (prompt) =>
+      Effect.gen(function* () {
+        const { projection, invocations } = yield* runScenario({
+          name: `codex-cloud-${prompt}`,
+          steps: [
+            { type: "message", text: prompt },
+            { type: "message", text: "after disconnect" },
+          ],
+        });
+        expect(projection.runs.map((run) => run.status)).toEqual(["interrupted", "completed"]);
+        expect(projection.turnItems.find((item) => item.type === "error")).toBeUndefined();
+        const interruptResult = projection.turnItems.find(
+          (item) => item.type === "run_interrupt_result",
+        );
+        expect(
+          interruptResult?.type === "run_interrupt_result" ? interruptResult.message : null,
+        ).toContain(UUID);
+        expect(projection.turnItems.find((item) => item.type === "command_execution")?.status).toBe(
+          "interrupted",
+        );
+        expect(yield* invocations).toMatchObject([
+          { args: ["exec", "--cloud", "--model=fixture-model", "--json", "--", "-"] },
+          { args: ["exec", "--cloud", "resume", UUID, "--json", "--", "-"] },
         ]);
       }).pipe(Effect.scoped, Effect.provide(services)),
   );
