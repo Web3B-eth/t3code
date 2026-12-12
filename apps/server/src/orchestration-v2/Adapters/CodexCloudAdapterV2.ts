@@ -29,6 +29,7 @@ import { ServerConfig } from "../../config.ts";
 import {
   CODEX_CLOUD_DEFAULT_MODEL,
   CODEX_CLOUD_DRIVER as driver,
+  codexCloudCommand,
   codexCloudEnvironment,
 } from "../../provider/CodexCloudProvider.ts";
 import { CloudThreadId, decodeCodexCloudLine, projectCodexCloudItem } from "./codexCloudJsonl.ts";
@@ -289,7 +290,12 @@ export const createCodexCloudAdapterV2 = Effect.fn("CodexCloudAdapterV2.create")
         // Codex rejects empty stdin even with images. An explicit empty prompt supports image-only turns.
         const prompt = input.message.text.trim().length > 0 ? input.message.text : "";
         args.push("--", prompt ? "-" : "");
-        const command = yield* resolveSpawnCommand(binaryPath, args, { env: environment });
+        const launch = codexCloudCommand(binaryPath, environment);
+        const command = yield* resolveSpawnCommand(
+          launch.binaryPath,
+          [...launch.prefixArgs, ...args],
+          { env: environment },
+        );
         const id = ids.providerTurn({ driver, nativeTurnId: input.attemptId });
         const control: ActiveTurn = {
           id,
