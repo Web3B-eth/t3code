@@ -15480,6 +15480,14 @@
   "739ae9d3715dd287": "Kunde inte kopiera versionen till urklipp.",
   "159a22a3fe191ef2": "Kunde inte kopiera versionen",
   "e747678bca485d48": ["Kopiera version ", ["version"]],
+  "02c178c40c5b10cf": "Basera om fork",
+  "cbed2563382aee61": "Det gick inte att öppna utkastet för ombasering",
+  "2f459f4a432a1392": "Anslut en enda Linux-fork med agentåtkomst till T3 Code-projektet.",
+  "676eb316d848fe0d": [
+    "Öppna ett utkast på ",
+    ["machine"],
+    " för att basera om på den stabila versionen och uppdatera båda datorerna när de är inaktiva."
+  ],
   "18040c4f55f3b533": "Version",
   "fd1d2853467e6195": "Kopiera version",
   "9b43664a04147b5d": "ACP:n kunde inte förberedas.",

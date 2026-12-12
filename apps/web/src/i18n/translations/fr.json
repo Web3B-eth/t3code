@@ -15631,6 +15631,14 @@
   "739ae9d3715dd287": "Impossible de copier la version dans le presse-papiers.",
   "159a22a3fe191ef2": "Impossible de copier la version",
   "e747678bca485d48": ["Copier la version ", ["version"]],
+  "02c178c40c5b10cf": "Rebaser le fork",
+  "cbed2563382aee61": "Impossible d’ouvrir le brouillon du rebasage",
+  "2f459f4a432a1392": "Connectez un seul fork Linux avec accès agent au projet T3 Code.",
+  "676eb316d848fe0d": [
+    "Ouvrez un brouillon sur ",
+    ["machine"],
+    " pour rebaser le fork sur la version stable et mettre à jour les deux machines lorsqu’elles sont inactives."
+  ],
   "18040c4f55f3b533": "Version",
   "fd1d2853467e6195": "Copier la version",
   "9b43664a04147b5d": "L’ACP n’a pas pu être préparé.",

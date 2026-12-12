@@ -16895,6 +16895,14 @@
   "739ae9d3715dd287": "Nie udało się skopiować wersji do schowka.",
   "159a22a3fe191ef2": "Nie udało się skopiować wersji",
   "e747678bca485d48": ["Kopiuj wersję ", ["version"]],
+  "02c178c40c5b10cf": "Zmień bazę forka",
+  "cbed2563382aee61": "Nie udało się otworzyć szkicu zmiany bazy",
+  "2f459f4a432a1392": "Połącz dokładnie jeden fork w systemie Linux z dostępem agenta do projektu T3 Code.",
+  "676eb316d848fe0d": [
+    "Otwórz szkic na ",
+    ["machine"],
+    ", aby zmienić bazę forka na wersję stabilną i zaktualizować oba komputery, gdy będą bezczynne."
+  ],
   "18040c4f55f3b533": "Wersja",
   "fd1d2853467e6195": "Kopiuj wersję",
   "9b43664a04147b5d": "Nie udało się przygotować ACP.",

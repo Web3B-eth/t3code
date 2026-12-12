@@ -15364,6 +15364,14 @@
   "739ae9d3715dd287": "Failed to copy version to the clipboard.",
   "159a22a3fe191ef2": "Could not copy version",
   "e747678bca485d48": ["Copy version ", ["version"]],
+  "02c178c40c5b10cf": "Rebase Fork",
+  "cbed2563382aee61": "Could not open the rebase draft",
+  "2f459f4a432a1392": "Connect a single Linux fork with agent access to the T3 Code project.",
+  "676eb316d848fe0d": [
+    "Open a draft on ",
+    ["machine"],
+    " to rebase onto stable and update both machines when idle."
+  ],
   "18040c4f55f3b533": "Version",
   "fd1d2853467e6195": "Copy version",
   "9b43664a04147b5d": "The ACP could not be prepared.",
