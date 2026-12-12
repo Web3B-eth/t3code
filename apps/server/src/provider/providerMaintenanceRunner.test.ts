@@ -947,6 +947,7 @@ describe("providerMaintenanceRunner", () => {
   it.effect("holds every instance that shares the updated installation", () => {
     const CODEX_WORK_INSTANCE_ID = ProviderInstanceId.make("codex_work");
     const localAccount = ProviderInstanceId.make("codex_local_account");
+    const cloudId = ProviderInstanceId.make("cloud");
     const updateStarted = Deferred.makeUnsafe<void>();
     const log: Array<string> = [];
     return Effect.gen(function* () {
@@ -955,6 +956,7 @@ describe("providerMaintenanceRunner", () => {
           baseProvider,
           { ...baseProvider, instanceId: CODEX_WORK_INSTANCE_ID },
           { ...baseProvider, instanceId: localAccount },
+          { ...baseProvider, instanceId: cloudId, driver: ProviderDriverKind.make("codexCloud") },
           baseOpenCodeProvider,
         ],
         { installedVersionAfterUpdate: "1.0.0" },
@@ -975,6 +977,12 @@ describe("providerMaintenanceRunner", () => {
 
       const update = yield* updater.updateProvider(CODEX_DRIVER).pipe(Effect.forkScoped);
       yield* Deferred.await(updateStarted);
+      const cloud = yield* gate
+        .execute(
+          cloudId,
+          Effect.sync(() => log.push("cloud ran")),
+        )
+        .pipe(Effect.forkScoped);
       const shared = yield* gate
         .execute(
           CODEX_WORK_INSTANCE_ID,
@@ -989,15 +997,16 @@ describe("providerMaintenanceRunner", () => {
         .pipe(Effect.forkScoped);
       yield* TestClock.adjust("1 minute");
       yield* Fiber.join(update);
+      yield* Fiber.join(cloud);
       yield* Fiber.join(shared);
       yield* Fiber.join(other);
 
-      assert.deepStrictEqual(log, [
-        `prepared ${CODEX_INSTANCE_ID},${CODEX_WORK_INSTANCE_ID},${localAccount}`,
+      assert.deepStrictEqual(log.slice(0, 3), [
+        `prepared ${CODEX_INSTANCE_ID},${CODEX_WORK_INSTANCE_ID},${localAccount},${cloudId}`,
         "other driver ran",
         "update command exited",
-        "shared installation ran",
       ]);
+      assert.deepStrictEqual(log.slice(3).sort(), ["cloud ran", "shared installation ran"]);
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
