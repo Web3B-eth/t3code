@@ -1,3 +1,5 @@
+import { isForkVersion } from "@t3tools/shared/forkBuild";
+
 const NIGHTLY_SERVER_VERSION_PATTERN = /^[^-+]+-(?:nightly|preview)\.\d{8}\.\d+$/;
 
 export function formatAppDisplayName(input: {
@@ -19,9 +21,14 @@ export function resolveHostedAppChannelLabel(channel: string | null | undefined)
 
 /** Stage label of a web build. vite.config.ts stamps it into index.html's title too. */
 export function resolveWebAppStageLabel(input: {
+  readonly appVersion?: string;
   readonly hostedAppChannel: string | null | undefined;
   readonly development: boolean;
 }): string {
+  if (!input.development && !input.hostedAppChannel && isForkVersion(input.appVersion ?? "")) {
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- release channel name
+    return "Fork";
+  }
   return (
     // oxlint-disable-next-line t3code/no-untranslated-copy -- release channel name, part of the product name
     resolveHostedAppChannelLabel(input.hostedAppChannel) ?? (input.development ? "Dev" : "Beta")

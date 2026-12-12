@@ -3,6 +3,7 @@ import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3
 
 import {
   canOneClickUpdateProviderCandidate,
+  collectProviderUpdateCandidates,
   getProviderUpdateSidebarPillView,
   isProviderUpdateCandidate,
   isProviderSettingsUpdateCandidate,
@@ -62,6 +63,18 @@ function updateCandidate(input: Parameters<typeof provider>[0]): ProviderUpdateC
 }
 
 describe("provider update launch notification logic", () => {
+  it("updates a shared Codex CLI once and keeps distinct installations actionable", () => {
+    const local = provider({ driver: driver("codex") });
+    const cloud = provider({ driver: driver("codexCloud") });
+    const separate = provider({
+      driver: driver("codexCloud"),
+      updateCommand: "brew upgrade codex",
+    });
+    expect(collectProviderUpdateCandidates([cloud, local])).toEqual([local]);
+    expect(collectProviderUpdateCandidates([local, separate])).toEqual([local, separate]);
+    expect(collectProviderUpdateCandidates([cloud])).toEqual([cloud]);
+  });
+
   it("offers one-click updates for a managed runtime that has no update command", () => {
     const candidate = updateCandidate({
       driver: driver("antigravity"),

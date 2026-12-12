@@ -2,7 +2,7 @@ import * as CodexInstallation from "../CodexInstallation.ts";
 import * as CodexManagedTokenBroker from "../CodexManagedTokenBroker.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- mocks node:fs watch to drive parent-directory events; fixture paths are joined inline
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodePath from "node:path";
@@ -40,6 +40,8 @@ import {
   resolveLatestProviderVersion,
 } from "@t3tools/provider-core/server/maintenanceResolver";
 import { codexAppServerArgs } from "../codexLaunchArgs.ts";
+import * as ProviderInstallationGate from "../ProviderInstallationGate.ts";
+import { CodexCloudDriver } from "./CodexCloudDriver.ts";
 import { CodexDriver } from "./CodexDriver.ts";
 import * as CodexAdapterV2 from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -51,7 +53,6 @@ import * as ProviderHostLive from "../ProviderHostLive.ts";
 const layerDeps = ServerConfig.layerTest(process.cwd(), {
   prefix: "t3-codex-driver-maintenance-",
 }).pipe(
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   Layer.provideMerge(IdAllocator.layer),
   Layer.provideMerge(McpProviderSessions.layer),
   Layer.provideMerge(PortScanner.layerTest),
@@ -98,6 +99,7 @@ const layerDeps = ServerConfig.layerTest(process.cwd(), {
       HttpClient.make(() => Effect.die("Disabled Codex must not make an HTTP request")),
     ),
   ),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 const layerTest = ProviderHostLive.layer.pipe(Layer.provideMerge(layerDeps));
 
@@ -544,6 +546,16 @@ it.layer(layerTest)("CodexDriver", (it) => {
         });
 
         const update = (yield* instance.snapshot.resolveMaintenance()).update;
+        const cloud = yield* CodexCloudDriver.create({
+          instanceId: ProviderInstanceId.make("cloud-installer"),
+          displayName: "Cloud installer test",
+          enabled: false,
+          environment: [],
+          config: { binaryPath },
+        }).pipe(Effect.provide(ProviderInstallationGate.layer));
+        const cloudUpdate = (yield* cloud.snapshot.resolveMaintenance()).update;
+        expect(cloudUpdate?.command).toEqual(update?.command);
+        expect(cloudUpdate?.lockKey).toEqual(update?.lockKey);
         if (fixture.npmOwned) {
           expect(update).toMatchObject({
             executable: "npm",

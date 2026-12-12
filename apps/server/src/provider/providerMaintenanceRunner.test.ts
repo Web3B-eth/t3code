@@ -1,3 +1,5 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import { describe, it, assert } from "@effect/vitest";
 import {
   ProviderDriverKind,
@@ -12,14 +14,16 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
-import { ChildProcessSpawner } from "effect/process";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
@@ -213,6 +217,7 @@ function makeRegistry(
       reloadSecretsAndRefresh: () => Ref.get(providersRef),
       rebuildMissingAndRefresh: Ref.get(providersRef),
       applySecretAndRefresh: () => Ref.get(providersRef),
+      prepareUpdate: () => Effect.void,
       refreshAfterUpdate: () => {
         const version = options?.installedVersionAfterUpdate;
         if (version === undefined) {
@@ -271,6 +276,7 @@ const makeTestRunner = (
             refreshInBackground: Effect.void,
           }),
           latestVersions,
+          NodeFileSystem.layer,
           // Layers memoize by reference, so a test that provides the gate shares it.
           ProviderInstallationGate.layer,
         ),
@@ -278,6 +284,16 @@ const makeTestRunner = (
     ),
   ).pipe(Effect.map(Context.get(ProviderMaintenanceRunner.ProviderMaintenanceRunner)));
 };
+
+// Effect's spawner extends the real process.env, so a case sets it and returns what was there.
+function replaceServerEnv(values: Record<string, string | undefined>) {
+  const previous = Object.fromEntries(Object.keys(values).map((key) => [key, process.env[key]]));
+  for (const [key, value] of Object.entries(values)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  return previous;
+}
 
 describe("providerMaintenanceRunner", () => {
   it.effect("runs the allowlisted provider update command and records success", () => {
@@ -318,6 +334,110 @@ describe("providerMaintenanceRunner", () => {
       ),
     );
   });
+
+  it.live("runs the update command without the server's AppImage runtime", () =>
+    Effect.gen(function* () {
+      const appDir = "/tmp/.mount_T3-CodXXXX";
+      const runtime = {
+        APPIMAGE: "/home/ada/T3-Code.AppImage",
+        APPDIR: appDir,
+        ARGV0: "/home/ada/T3-Code.AppImage",
+        OWD: "/home/ada",
+        LD_LIBRARY_PATH: `${appDir}/usr/lib`,
+      };
+      const keys = Object.keys(runtime);
+      yield* Effect.acquireRelease(
+        Effect.sync(() => replaceServerEnv(runtime)),
+        (previous) => Effect.sync(() => replaceServerEnv(previous)),
+      );
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const seenPath = path.join(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-update-env-" }),
+        "seen",
+      );
+      const nodeSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      // The real spawner builds the child's environment; only the executable is swapped for one that reports it.
+      const reportingSpawner = ChildProcessSpawner.make((command) =>
+        nodeSpawner.spawn(
+          ChildProcess.make(
+            process.execPath,
+            [
+              "-e",
+              `require("node:fs").appendFileSync(process.argv[1], JSON.stringify(${JSON.stringify(keys)}.filter((key) => key in process.env)) + "\\n")`,
+              seenPath,
+            ],
+            command._tag === "StandardCommand" ? command.options : {},
+          ),
+        ),
+      );
+
+      yield* Effect.gen(function* () {
+        const { registry } = yield* makeRegistry(baseNativeCliProvider);
+        const updater = yield* makeTestRunner(registry);
+        yield* updater.updateProvider(NATIVE_CLI_DRIVER);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            layerNonWindowsPlatform,
+            layerLatestVersionHttpClient("1.0.0"),
+            Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, reportingSpawner),
+          ),
+        ),
+      );
+
+      const seen = (yield* fileSystem.readFileString(seenPath)).trim().split("\n");
+      assert.deepStrictEqual(seen, ["[]"]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("allows Homebrew to fail a stalled download and retries after releasing its lock", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const { registry } = yield* makeRegistry(baseProvider);
+      const maintenance = makeProviderMaintenanceCapabilities({
+        provider: CODEX_DRIVER,
+        packageName: null,
+        updateExecutable: "brew",
+        updateArgs: ["upgrade", "--cask", "codex"],
+        updateLockKey: "homebrew",
+      });
+      let curlConfigPath: string | undefined;
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.gen(function* () {
+          assert(command._tag === "StandardCommand");
+          const configPath = command.options.env?.HOMEBREW_CURLRC;
+          assert(typeof configPath === "string");
+          curlConfigPath = configPath;
+          const config = yield* fileSystem.readFileString(curlConfigPath).pipe(Effect.orDie);
+          assert.include(config, "speed-limit = 1");
+          assert.include(config, "speed-time = 120");
+          return mockHandle({ code: 1, stderr: "curl: (28) Operation too slow" });
+        }),
+      );
+      const updater = yield* makeTestRunner({
+        ...registry,
+        getProviderMaintenanceCapabilitiesForInstance: () => Effect.succeed(maintenance),
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const result = yield* updater.updateProvider(CODEX_DRIVER);
+        assert.equal(result.providers[0]?.updateState?.status, "failed");
+        assert.include(result.providers[0]?.updateState?.output ?? "", "Operation too slow");
+        assert(curlConfigPath);
+        assert.isFalse(yield* fileSystem.exists(curlConfigPath));
+      }
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          NodeFileSystem.layer,
+          layerLatestVersionHttpClient("1.0.0"),
+          Layer.succeed(HostProcess.Environment, {}),
+          layerNonWindowsPlatform,
+        ),
+      ),
+    ),
+  );
 
   it.effect.each([
     { name: "succeeds", failure: undefined, status: "succeeded", message: "Provider updated." },
@@ -595,6 +715,7 @@ describe("providerMaintenanceRunner", () => {
 
   it.effect("holds every instance that shares the updated installation", () => {
     const CODEX_WORK_INSTANCE_ID = ProviderInstanceId.make("codex_work");
+    const cloudId = ProviderInstanceId.make("cloud");
     const updateStarted = Deferred.makeUnsafe<void>();
     const log: Array<string> = [];
     return Effect.gen(function* () {
@@ -602,16 +723,27 @@ describe("providerMaintenanceRunner", () => {
         [
           baseProvider,
           { ...baseProvider, instanceId: CODEX_WORK_INSTANCE_ID },
+          { ...baseProvider, instanceId: cloudId, driver: ProviderDriverKind.make("codexCloud") },
           baseOpenCodeProvider,
         ],
         { installedVersionAfterUpdate: "1.0.0" },
       );
       // OpenCode installs into the same npm prefix, so it shares the lock key but not the package.
-      const updater = yield* makeTestRunner(registry);
+      const updater = yield* makeTestRunner({
+        ...registry,
+        prepareUpdate: (instanceIds) =>
+          Effect.sync(() => log.push(`prepared ${instanceIds.join(",")}`)),
+      });
       const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
 
       const update = yield* updater.updateProvider(CODEX_DRIVER).pipe(Effect.forkScoped);
       yield* Deferred.await(updateStarted);
+      const cloud = yield* gate
+        .execute(
+          cloudId,
+          Effect.sync(() => log.push("cloud ran")),
+        )
+        .pipe(Effect.forkScoped);
       const shared = yield* gate
         .execute(
           CODEX_WORK_INSTANCE_ID,
@@ -626,14 +758,16 @@ describe("providerMaintenanceRunner", () => {
         .pipe(Effect.forkScoped);
       yield* TestClock.adjust("1 minute");
       yield* Fiber.join(update);
+      yield* Fiber.join(cloud);
       yield* Fiber.join(shared);
       yield* Fiber.join(other);
 
-      assert.deepStrictEqual(log, [
+      assert.deepStrictEqual(log.slice(0, 3), [
+        `prepared ${CODEX_INSTANCE_ID},${CODEX_WORK_INSTANCE_ID},${cloudId}`,
         "other driver ran",
         "update command exited",
-        "shared installation ran",
       ]);
+      assert.deepStrictEqual(log.slice(3).sort(), ["cloud ran", "shared installation ran"]);
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
@@ -762,7 +896,7 @@ describe("providerMaintenanceRunner", () => {
       );
       assert.deepEqual(call.args, []);
       assert.strictEqual(call.shell, true);
-      assert.deepStrictEqual(call.env, { PATH: "C:\\fake\\npm" });
+      assert.strictEqual(call.env?.PATH, "C:\\fake\\npm");
       assert.strictEqual(result.providers[0]?.updateState?.status, "succeeded");
     }).pipe(
       Effect.provide(

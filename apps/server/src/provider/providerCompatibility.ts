@@ -10,6 +10,7 @@ import {
 import { brokenVersionDetail } from "@t3tools/provider-core/server/compatibility";
 import { satisfiesSemverRange } from "@t3tools/shared/semver";
 import * as Schema from "effect/Schema";
+import { providerInstallationDriver } from "./providerInstallationDriver.ts";
 import packageJson from "../../package.json" with { type: "json" };
 
 const StableVersion = TrimmedNonEmptyString.pipe(
@@ -77,7 +78,9 @@ export function resolveProviderCompatibility(
   t3CodeVersion = packageJson.version,
 ): ServerProviderCompatibilityAdvisory | undefined {
   const policy = policies?.find(
-    (entry) => entry.driver === driver && satisfiesSemverRange(t3CodeVersion, entry.t3CodeRange),
+    (entry) =>
+      entry.driver === providerInstallationDriver(driver) &&
+      satisfiesSemverRange(t3CodeVersion, entry.t3CodeRange),
   );
   if (!policy) return undefined;
   const unprefixed = version?.replace(/^v/, "");

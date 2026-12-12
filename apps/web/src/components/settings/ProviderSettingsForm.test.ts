@@ -13,6 +13,7 @@ import {
   nextProviderConfigWithFieldValue,
   reconcileRowsDraft,
   seedRowsDraft,
+  toCommandArgumentRows,
 } from "./ProviderSettingsForm";
 
 describe("ProviderSettingsForm helpers", () => {
@@ -69,6 +70,26 @@ describe("ProviderSettingsForm helpers", () => {
       nextProviderConfigWithFieldValue({ launchArgs: "--x" }, autoCompactWindow!, "300000"),
     ).toEqual({ launchArgs: "--x", autoCompactWindow: "300000" });
   });
+  it("derives Codex Cloud binaryPath and cloudEnvId while hiding cloudEnvIds", () => {
+    const codexCloud = providerClients.get(ProviderDriverKind.make("codexCloud"));
+    expect(codexCloud).toBeDefined();
+    expect(codexCloud?.hasDefaultInstance).toBe(false);
+
+    const fields = deriveProviderSettingsFields(codexCloud!);
+    expect(fields.map((field) => field.key)).toEqual(["binaryPath", "cloudEnvId"]);
+
+    const cloudEnvIdField = fields.find((field) => field.key === "cloudEnvId")!;
+    expect(
+      nextProviderConfigWithFieldValue({ binaryPath: "/bin/codex" }, cloudEnvIdField, "env_123"),
+    ).toEqual({ binaryPath: "/bin/codex", cloudEnvId: "env_123" });
+    expect(
+      nextProviderConfigWithFieldValue(
+        { binaryPath: "/bin/codex", cloudEnvId: "env_123" },
+        cloudEnvIdField,
+        "   ",
+      ),
+    ).toEqual({ binaryPath: "/bin/codex" });
+  });
 });
 
 describe("reconcileRowsDraft", () => {
@@ -93,5 +114,19 @@ describe("reconcileRowsDraft", () => {
     const next = reconcileRowsDraft(draft, ["c"], equal, toRows);
     expect(next.rows.map((row) => row.value)).toEqual(["c"]);
     expect(next.lastPublished).toBeUndefined();
+  });
+});
+
+describe("toCommandArgumentRows", () => {
+  it("keeps row ids across an outside edit unless a duplicate value lost a copy", () => {
+    const rows = toCommandArgumentRows(["--a", "--b", "--x", "--x"]);
+    const ids = rows.map((row) => row.id);
+
+    expect(toCommandArgumentRows(["--b", "--x", "--x"], rows).map((row) => row.id)).toEqual(
+      ids.slice(1),
+    );
+    const afterDuplicateRemoved = toCommandArgumentRows(["--a", "--b", "--x"], rows);
+    expect(afterDuplicateRemoved.map((row) => row.id).slice(0, 2)).toEqual(ids.slice(0, 2));
+    expect(ids).not.toContain(afterDuplicateRemoved[2]!.id);
   });
 });
