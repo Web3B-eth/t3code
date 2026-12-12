@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   type ChatImageAttachment,
@@ -20,6 +21,7 @@ import {
   checkCodexCloudProviderStatus,
   CODEX_CLOUD_DRIVER,
   codexCloudModels,
+  discoverCodexCloudModels,
   readCodexModelsCache,
 } from "../../provider/CodexCloudProvider.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
@@ -53,6 +55,28 @@ if (args[0] === "login") {
   return;
 }
 
+if (args[0] === "app-server") {
+  const codexHome = process.env.CODEX_HOME;
+  const cache = require("node:path").join(codexHome, "models_cache.json");
+  require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+    const { id, method } = JSON.parse(line);
+    if (id === undefined) return;
+    if (method === "initialize") {
+      const result = { codexHome, platformFamily: "unix", platformOs: "linux", userAgent: "codex/test" };
+      console.log(JSON.stringify({ id, result }));
+      return;
+    }
+    if (method !== "model/list") process.exit(46);
+    const { models } = JSON.parse(fs.readFileSync(cache, "utf8"));
+    const data = models.map(({ slug }) => ({
+      id: slug, model: slug, displayName: "Live " + slug, hidden: false, isDefault: false,
+      description: "", defaultReasoningEffort: "high", supportedReasoningEfforts: [],
+    }));
+    console.log(JSON.stringify({ id, result: { data } }));
+    if (models[0].slug === "old-model") fs.writeFileSync(cache, JSON.stringify({ fetched_at: new Date().toISOString(), models: [{ slug: "new-model" }] }));
+  });
+  return;
+}
 const prompt = fs.readFileSync(0, "utf8");
 fs.appendFileSync(process.env.TEST_CODEX_INVOCATIONS, JSON.stringify({ args, prompt, cwd: process.cwd() }) + "\n");
 const emit = (event) => console.log(JSON.stringify(event));
@@ -121,7 +145,7 @@ const decodeInvocations = Schema.decodeUnknownSync(
   ),
 );
 
-const fixture = Effect.fn("test.makeCodexCloudCli")(function* () {
+const fixture = Effect.fn("test.makeCodexCloudCli")(function* (guarded = false) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const env = yield* HostProcess.Environment;
@@ -129,9 +153,17 @@ const fixture = Effect.fn("test.makeCodexCloudCli")(function* () {
   const binaryPath = path.join(dir, "codex");
   const invocationsPath = path.join(dir, "invocations.jsonl");
   yield* fs.writeFileString(binaryPath, cli, { mode: 0o755 });
+  const environment: NodeJS.ProcessEnv = { ...env, TEST_CODEX_INVOCATIONS: invocationsPath };
+  if (guarded) {
+    const launcher = path.join(dir, "credential guard");
+    yield* fs.writeFileString(launcher, '#!/bin/sh\nexport TEST_GUARDED=1\nexec "$@"\n', {
+      mode: 0o755,
+    });
+    environment.T3CODE_CODEX_CLOUD_LAUNCHER = launcher;
+  }
   return {
     binaryPath,
-    env: { ...env, TEST_CODEX_INVOCATIONS: invocationsPath },
+    env: environment,
     invocations: fs.readFileString(invocationsPath).pipe(
       Effect.map((text) =>
         text
@@ -153,7 +185,7 @@ const runScenario = Effect.fn("test.runCodexCloudScenario")(function* (input: {
   readonly guarded?: true;
 }) {
   const { name, steps, config = {}, options, runtimeMode } = input;
-  const cli = yield* fixture();
+  const cli = yield* fixture(input.guarded);
   const modelSelection = { instanceId, model: "fixture-model", ...(options ? { options } : {}) };
   const materialized = yield* materializeFixtureInput({
     scenario: name,
@@ -164,13 +196,6 @@ const runScenario = Effect.fn("test.runCodexCloudScenario")(function* (input: {
   const serverConfig = yield* makeReplayServerConfig(name);
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  if (input.guarded) {
-    const launcher = path.join(path.dirname(cli.binaryPath), "credential guard");
-    yield* fs.writeFileString(launcher, '#!/bin/sh\nexport TEST_GUARDED=1\nexec "$@"\n', {
-      mode: 0o755,
-    });
-    Object.assign(cli.env, { T3CODE_CODEX_CLOUD_LAUNCHER: launcher });
-  }
   for (const step of steps) {
     if (step.type !== "message") continue;
     for (const attachment of step.attachments ?? []) {
@@ -204,9 +229,7 @@ const runScenario = Effect.fn("test.runCodexCloudScenario")(function* (input: {
       return [adapter];
     }).pipe(
       Effect.provideService(ServerConfig, serverConfig),
-      Effect.provide(
-        Layer.mergeAll(NodeServices.layer, IdAllocator.layer, ProviderInstallationGate.layer),
-      ),
+      Effect.provide(Layer.mergeAll(services, ProviderInstallationGate.layer)),
     ),
   );
   const threadId = materialized.projectionThreadIds[0]!;
@@ -247,7 +270,9 @@ const image: ChatImageAttachment = {
   sizeBytes: pixel.length,
 };
 
-const services = Layer.mergeAll(NodeServices.layer, IdAllocator.layer);
+const services = IdAllocator.layer.pipe(
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+);
 
 describe("Codex Cloud exec", () => {
   it.live("projects items, persists the Cloud UUID, and resumes that UUID on the next run", () =>
@@ -481,6 +506,28 @@ describe("Codex Cloud exec", () => {
           version: "0.176.0-alpha.1",
         });
       }).pipe(Effect.scoped, Effect.provide(services)),
+  );
+
+  it.live("refreshes a populated Cloud cache even when the first model list is stale", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { binaryPath, env } = yield* fixture(true);
+      const cwd = path.dirname(binaryPath);
+      yield* fs.writeFileString(
+        path.join(cwd, "models_cache.json"),
+        JSON.stringify({ fetched_at: "2020-01-01T00:00:00Z", models: [{ slug: "old-model" }] }),
+      );
+      const environment = { ...env, CODEX_HOME: cwd };
+      const models = yield* discoverCodexCloudModels({ binaryPath, cwd, environment });
+      expect(models).toEqual([{ slug: "new-model", name: "Live new-model" }]);
+      const offline = yield* discoverCodexCloudModels({
+        binaryPath: path.join(cwd, "missing"),
+        cwd,
+        environment,
+      });
+      expect(offline).toEqual([{ slug: "new-model", name: "new-model" }]);
+    }).pipe(Effect.scoped, Effect.provide(services)),
   );
 
   it.live(

@@ -18,6 +18,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Scope from "effect/Scope";
 import { ChildProcessSpawner } from "effect/process";
 
 import { ServerConfig } from "../../config.ts";
@@ -107,6 +108,7 @@ export const CodexCloudDriver = {
       };
     });
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const providerScope = yield* Scope.Scope;
     const check = Effect.gen(function* () {
       const probe = yield* checkCodexCloudProviderStatus(binaryPath, processEnv);
       const discovered =
@@ -119,6 +121,7 @@ export const CodexCloudDriver = {
           : yield* readCodexModelsCache(processEnv);
       return yield* makeSnapshot(probe, discovered);
     }).pipe(
+      Effect.provideService(Scope.Scope, providerScope),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, pathService),
