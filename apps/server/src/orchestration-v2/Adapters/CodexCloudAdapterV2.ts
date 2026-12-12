@@ -23,6 +23,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
+import { ProviderInstallationGate } from "../../provider/ProviderInstallationGate.ts";
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import { ServerConfig } from "../../config.ts";
 import {
@@ -150,6 +151,7 @@ export const createCodexCloudAdapterV2 = Effect.fn("CodexCloudAdapterV2.create")
   readonly snapshot: Pick<ManagedServerProvider, "getSnapshot" | "refresh">;
 }) {
   const { instanceId, config, binaryPath, environment, snapshot } = input;
+  const installationGate = yield* ProviderInstallationGate;
   const { derive: ids } = yield* IdAllocator.IdAllocatorV2;
   const { attachmentsDir, cwd: serverCwd } = yield* ServerConfig;
   const fs = yield* FileSystem.FileSystem;
@@ -456,7 +458,7 @@ export const createCodexCloudAdapterV2 = Effect.fn("CodexCloudAdapterV2.create")
               { concurrency: "unbounded" },
             );
             return { stderr: stderr.text, exit };
-          }).pipe(Effect.scoped, Effect.result);
+          }).pipe(Effect.scoped, (run) => installationGate.execute(instanceId, run), Effect.result);
 
           const exitCode =
             result._tag === "Success" && result.success.exit._tag === "Exited"

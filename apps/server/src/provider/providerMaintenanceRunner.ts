@@ -29,6 +29,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as NodeUtil from "node:util";
 
+import { providerInstallationDriver } from "./providerInstallationDriver.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
@@ -282,8 +283,14 @@ export function installationTargetKey(
   }
   const update = capabilities.update;
   return update !== null
-    ? ["installation", provider, lockKey, update.executable, ...update.args].join("\0")
-    : ["installation", provider, lockKey].join("\0");
+    ? [
+        "installation",
+        providerInstallationDriver(provider),
+        lockKey,
+        update.executable,
+        ...update.args,
+      ].join("\0")
+    : ["installation", providerInstallationDriver(provider), lockKey].join("\0");
 }
 
 const MANAGED_UPDATE_SUCCEEDED: ProviderMaintenanceCommandResult = {
@@ -416,7 +423,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
       providers.filter(
         (candidate) =>
           candidate.instanceId !== instanceId &&
-          candidate.driver === provider &&
+          providerInstallationDriver(candidate.driver) === providerInstallationDriver(provider) &&
           (options?.enabledOnly !== true || candidate.enabled),
       ),
       (candidate) =>

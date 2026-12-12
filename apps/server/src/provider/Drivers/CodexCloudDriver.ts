@@ -4,9 +4,11 @@ import {
   type ProviderDriverCreateInput,
 } from "@t3tools/provider-core/server/driver";
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import {
+  mergeProviderInstanceEnvironment,
+  withVendorCliInstallPath,
+} from "@t3tools/provider-core/server/instanceEnvironment";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
-import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { buildServerProvider } from "@t3tools/provider-core/server/snapshotProbe";
@@ -16,7 +18,6 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 
 import { ServerConfig } from "../../config.ts";
@@ -31,6 +32,7 @@ import {
   type CodexCloudCatalogModel,
 } from "../CodexCloudProvider.ts";
 import { ProviderDriverError } from "../Errors.ts";
+import { makeCodexMaintenance } from "./CodexMaintenance.ts";
 
 const noTextGeneration = () =>
   Effect.fail(
@@ -61,9 +63,8 @@ export const CodexCloudDriver = {
     enabled,
     config,
   }: ProviderDriverCreateInput<CodexCloudSettings>) {
-    const processEnv = yield* mergeProviderInstanceEnvironment(
-      environment,
-      yield* HostProcess.Environment,
+    const processEnv = yield* withVendorCliInstallPath(
+      yield* mergeProviderInstanceEnvironment(environment, yield* HostProcess.Environment),
     );
     const homeDir = yield* HostProcess.HomeDirectory;
     const fileSystem = yield* FileSystem.FileSystem;
@@ -123,17 +124,14 @@ export const CodexCloudDriver = {
       Effect.provideService(Path.Path, pathService),
       Effect.provideService(HostProcess.HomeDirectory, homeDir),
     );
+    const maintenance = yield* makeCodexMaintenance(
+      config,
+      binaryPath,
+      processEnv,
+      processEnv.CODEX_HOME || pathService.join(homeDir, ".codex"),
+    );
     const snapshot = yield* makeManagedServerProvider({
-      resolveMaintenance: () =>
-        Effect.succeed(
-          makeManualOnlyProviderMaintenanceCapabilities({
-            provider: CODEX_CLOUD_DRIVER,
-            packageName: null,
-          }),
-        ),
-      getSettings: Effect.succeed(config),
-      streamSettings: Stream.empty,
-      haveSettingsChanged: () => false,
+      ...maintenance,
       initialSnapshot: () =>
         readCodexModelsCache(processEnv).pipe(
           Effect.flatMap((cached) =>

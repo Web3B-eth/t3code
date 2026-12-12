@@ -14,6 +14,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
 import { ServerConfig } from "../../config.ts";
 import {
   checkCodexCloudProviderStatus,
@@ -194,7 +195,9 @@ const runScenario = Effect.fn("test.runCodexCloudScenario")(function* (input: {
       return [adapter];
     }).pipe(
       Effect.provideService(ServerConfig, serverConfig),
-      Effect.provide(Layer.mergeAll(NodeServices.layer, IdAllocator.layer)),
+      Effect.provide(
+        Layer.mergeAll(NodeServices.layer, IdAllocator.layer, ProviderInstallationGate.layer),
+      ),
     ),
   );
   const threadId = materialized.projectionThreadIds[0]!;
