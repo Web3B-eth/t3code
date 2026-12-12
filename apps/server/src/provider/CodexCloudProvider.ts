@@ -30,6 +30,14 @@ export const CODEX_CLOUD_DRIVER = ProviderDriverKind.make("codexCloud");
 export const CODEX_CLOUD_NAME = "Codex Cloud";
 export const CODEX_CLOUD_DEFAULT_MODEL = "Default";
 const CLOUD_ENV_OPTION = "cloudEnv";
+
+// A host credential guard wraps every Cloud invocation. Maintenance still resolves the CLI itself.
+export function codexCloudCommand(binaryPath: string, environment: NodeJS.ProcessEnv) {
+  const launcher = environment.T3CODE_CODEX_CLOUD_LAUNCHER?.trim();
+  return launcher
+    ? { binaryPath: launcher, prefixArgs: [binaryPath] }
+    : { binaryPath, prefixArgs: [] };
+}
 const INFER_ENVIRONMENT = "infer-from-repository";
 
 export interface CodexCloudCatalogModel {
@@ -87,7 +95,7 @@ const discoverCodexAppServerModels = Effect.fn("CodexCloudProvider.discoverAppSe
     readonly environment: NodeJS.ProcessEnv;
   }) {
     const { client } = yield* withCodexAppServerClient({
-      binaryPath: input.binaryPath,
+      ...codexCloudCommand(input.binaryPath, input.environment),
       cwd: input.cwd,
       environment: input.environment,
     });
@@ -192,8 +200,11 @@ export const checkCodexCloudProviderStatus = Effect.fn("CodexCloudProvider.check
   environment: NodeJS.ProcessEnv,
 ) {
   const env = providerProbeEnvironment(environment);
+  const launch = codexCloudCommand(binaryPath, environment);
   const run = Effect.fnUntraced(function* (args: ReadonlyArray<string>) {
-    const command = yield* resolveSpawnCommand(binaryPath, args, { env });
+    const command = yield* resolveSpawnCommand(launch.binaryPath, [...launch.prefixArgs, ...args], {
+      env,
+    });
     return yield* spawnAndCollect(
       binaryPath,
       ChildProcess.make(command.command, command.args, { env, shell: command.shell }),
