@@ -38,6 +38,7 @@ const driver = CODEX_CLOUD_DRIVER;
 const cli = String.raw`#!/usr/bin/env node
 const fs = require("node:fs");
 const args = process.argv.slice(2);
+if (process.env.T3CODE_CODEX_CLOUD_LAUNCHER && !process.env.TEST_GUARDED) process.exit(45);
 const version = process.env.TEST_CODEX_VERSION ?? "0.176.0-alpha.1";
 if (args[0] === "--version") {
   console.log("codex-cli " + version);
@@ -149,6 +150,7 @@ const runScenario = Effect.fn("test.runCodexCloudScenario")(function* (input: {
   readonly options?: ReadonlyArray<{ readonly id: string; readonly value: string }>;
   readonly runtimeMode?: "approval-required";
   readonly closeWhileRunning?: true;
+  readonly guarded?: true;
 }) {
   const { name, steps, config = {}, options, runtimeMode } = input;
   const cli = yield* fixture();
@@ -162,6 +164,13 @@ const runScenario = Effect.fn("test.runCodexCloudScenario")(function* (input: {
   const serverConfig = yield* makeReplayServerConfig(name);
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  if (input.guarded) {
+    const launcher = path.join(path.dirname(cli.binaryPath), "credential guard");
+    yield* fs.writeFileString(launcher, '#!/bin/sh\nexport TEST_GUARDED=1\nexec "$@"\n', {
+      mode: 0o755,
+    });
+    Object.assign(cli.env, { T3CODE_CODEX_CLOUD_LAUNCHER: launcher });
+  }
   for (const step of steps) {
     if (step.type !== "message") continue;
     for (const attachment of step.attachments ?? []) {
@@ -245,6 +254,7 @@ describe("Codex Cloud exec", () => {
     Effect.gen(function* () {
       const { projection, invocations } = yield* runScenario({
         name: "codex-cloud-resume",
+        guarded: true,
         config: { cloudEnvId: "env-default", cloudEnvIds: ["env-explicit"] },
         options: [{ id: "cloudEnv", value: "env-explicit" }],
         steps: [
