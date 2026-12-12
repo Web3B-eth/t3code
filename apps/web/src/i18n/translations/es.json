@@ -15555,6 +15555,14 @@
   "739ae9d3715dd287": "No se pudo copiar la versión al portapapeles.",
   "159a22a3fe191ef2": "No se pudo copiar la versión",
   "e747678bca485d48": ["Copiar la versión ", ["version"]],
+  "02c178c40c5b10cf": "Rebasar el fork",
+  "cbed2563382aee61": "No se pudo abrir el borrador del rebase",
+  "2f459f4a432a1392": "Conecta un único fork de Linux con acceso de agente al proyecto T3 Code.",
+  "676eb316d848fe0d": [
+    "Abre un borrador en ",
+    ["machine"],
+    " para rebasar el fork sobre la versión estable y actualizar ambos equipos cuando estén inactivos."
+  ],
   "18040c4f55f3b533": "Versión",
   "fd1d2853467e6195": "Copiar versión",
   "9b43664a04147b5d": "No se pudo preparar el ACP.",

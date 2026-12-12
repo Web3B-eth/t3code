@@ -4,6 +4,7 @@ import type {
   DesktopRuntimeArch,
   DesktopRuntimeInfo,
 } from "@t3tools/contracts";
+import { isForkVersion } from "@t3tools/shared/forkBuild";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -96,6 +97,7 @@ function resolveDesktopAppStageLabel(input: {
     return "Dev";
   }
 
+  if (isForkVersion(input.appVersion)) return "Fork";
   return isNightlyDesktopVersion(input.appVersion) ? "Nightly" : "Beta";
 }
 

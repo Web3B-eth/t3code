@@ -15594,6 +15594,14 @@
   "739ae9d3715dd287": "Falha ao copiar a versão para a área de transferência.",
   "159a22a3fe191ef2": "Não foi possível copiar a versão",
   "e747678bca485d48": ["Copiar versão ", ["version"]],
+  "02c178c40c5b10cf": "Fazer rebase do fork",
+  "cbed2563382aee61": "Não foi possível abrir o rascunho do rebase",
+  "2f459f4a432a1392": "Conecte um único fork Linux com acesso de agente ao projeto T3 Code.",
+  "676eb316d848fe0d": [
+    "Abra um rascunho em ",
+    ["machine"],
+    " para fazer rebase sobre a versão estável e atualizar as duas máquinas quando estiverem ociosas."
+  ],
   "18040c4f55f3b533": "Versão",
   "fd1d2853467e6195": "Copiar versão",
   "9b43664a04147b5d": "Não foi possível preparar o ACP.",

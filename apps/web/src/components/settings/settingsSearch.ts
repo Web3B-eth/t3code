@@ -1,4 +1,5 @@
-import { HOSTED_APP_CHANNEL } from "~/branding";
+import { isForkVersion } from "@t3tools/shared/forkBuild";
+import { APP_VERSION, HOSTED_APP_CHANNEL } from "~/branding";
 import { isElectron } from "~/env";
 import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";
 import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@t3tools/contracts";
@@ -941,6 +942,11 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "rebase-fork",
+    title: msg("Rebase Fork"),
+    to: "/settings/maintenance",
+  },
+  {
     id: "provider-update-checks",
     title: msg("Provider update checks"),
     to: "/settings/maintenance",
@@ -1865,10 +1871,12 @@ export function settingsForThisPlatform(
   items: ReadonlyArray<SettingsSearchItem>,
 ): ReadonlyArray<SettingsSearchItem> {
   const platform = typeof navigator === "undefined" ? "" : navigator.platform;
+  const fork = isForkVersion(APP_VERSION);
   return items.filter(
     (item) =>
       (isElectron || item.desktopOnly !== true) &&
-      (!item.releaseChannelOnly || isElectron || HOSTED_APP_CHANNEL !== null) &&
+      (item.id !== "rebase-fork" || fork) &&
+      (!item.releaseChannelOnly || (!fork && (isElectron || HOSTED_APP_CHANNEL !== null))) &&
       (!item.macOnly || isMacPlatform(platform)) &&
       (!item.windowsOnly || isWindowsPlatform(platform)),
   );

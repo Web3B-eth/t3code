@@ -70,6 +70,26 @@ describe("ProviderSettingsForm helpers", () => {
       nextProviderConfigWithFieldValue({ launchArgs: "--x" }, autoCompactWindow!, "300000"),
     ).toEqual({ launchArgs: "--x", autoCompactWindow: "300000" });
   });
+  it("derives Codex Cloud binaryPath and cloudEnvId while hiding cloudEnvIds", () => {
+    const codexCloud = providerClients.get(ProviderDriverKind.make("codexCloud"));
+    expect(codexCloud).toBeDefined();
+    expect(codexCloud?.hasDefaultInstance).toBe(false);
+
+    const fields = deriveProviderSettingsFields(codexCloud!);
+    expect(fields.map((field) => field.key)).toEqual(["binaryPath", "cloudEnvId"]);
+
+    const cloudEnvIdField = fields.find((field) => field.key === "cloudEnvId")!;
+    expect(
+      nextProviderConfigWithFieldValue({ binaryPath: "/bin/codex" }, cloudEnvIdField, "env_123"),
+    ).toEqual({ binaryPath: "/bin/codex", cloudEnvId: "env_123" });
+    expect(
+      nextProviderConfigWithFieldValue(
+        { binaryPath: "/bin/codex", cloudEnvId: "env_123" },
+        cloudEnvIdField,
+        "   ",
+      ),
+    ).toEqual({ binaryPath: "/bin/codex" });
+  });
 });
 
 describe("reconcileRowsDraft", () => {

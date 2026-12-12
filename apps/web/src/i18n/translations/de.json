@@ -15620,6 +15620,14 @@
   "739ae9d3715dd287": "Die Version konnte nicht in die Zwischenablage kopiert werden.",
   "159a22a3fe191ef2": "Version konnte nicht kopiert werden",
   "e747678bca485d48": ["Version ", ["version"], " kopieren"],
+  "02c178c40c5b10cf": "Fork neu basieren",
+  "cbed2563382aee61": "Entwurf für das Rebase konnte nicht geöffnet werden",
+  "2f459f4a432a1392": "Verbinde genau einen Linux-Fork mit Agentenzugriff auf das T3 Code-Projekt.",
+  "676eb316d848fe0d": [
+    "Öffne auf ",
+    ["machine"],
+    " einen Entwurf, um den Fork auf die stabile Version umzusetzen und beide Rechner bei Leerlauf zu aktualisieren."
+  ],
   "18040c4f55f3b533": "Version",
   "fd1d2853467e6195": "Version kopieren",
   "9b43664a04147b5d": "Der ACP konnte nicht vorbereitet werden.",

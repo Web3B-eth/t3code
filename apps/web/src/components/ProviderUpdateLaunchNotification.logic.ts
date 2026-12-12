@@ -143,7 +143,23 @@ export function isProviderUpdateActive(provider: Pick<ServerProvider, "updateSta
 export function collectProviderUpdateCandidates(
   providers: ReadonlyArray<ServerProvider>,
 ): ProviderUpdateCandidate[] {
-  return dedupeProvidersByDriver(providers.filter(isProviderUpdateCandidate));
+  const candidates = dedupeProvidersByDriver(providers.filter(isProviderUpdateCandidate));
+  const local = candidates.find((candidate) => candidate.driver === "codex");
+  if (
+    !local?.versionAdvisory.updateCommand ||
+    !canOneClickUpdateProviderCandidate(local, providers)
+  ) {
+    return candidates;
+  }
+  // Both drivers can own the same CLI. Keep Cloud independent when it uses another installer.
+  return candidates.filter(
+    (candidate) =>
+      candidate.driver !== "codexCloud" ||
+      candidate.versionAdvisory.updateCommand !== local.versionAdvisory.updateCommand ||
+      candidate.versionAdvisory.currentVersion !== local.versionAdvisory.currentVersion ||
+      candidate.versionAdvisory.latestVersion !== local.versionAdvisory.latestVersion ||
+      !canOneClickUpdateProviderCandidate(candidate, providers),
+  );
 }
 
 export function isProviderSettingsUpdateCandidate(
