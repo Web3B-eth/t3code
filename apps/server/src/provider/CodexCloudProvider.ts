@@ -20,11 +20,11 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 import { ChildProcess } from "effect/process";
-import type * as CodexSchema from "effect-codex-app-server/schema";
 
-import { withCodexAppServerClient } from "./CodexProvider.ts";
+import { openCodexProbe, requestCodexChatGptModels } from "./CodexProvider.ts";
 
 export const CODEX_CLOUD_DRIVER = ProviderDriverKind.make("codexCloud");
 export const CODEX_CLOUD_NAME = "Codex Cloud";
@@ -88,36 +88,7 @@ export const readCodexModelsCache = Effect.fn("CodexCloudProvider.readModelsCach
   );
 });
 
-const discoverCodexAppServerModels = Effect.fn("CodexCloudProvider.discoverAppServerModels")(
-  function* (input: {
-    readonly binaryPath: string;
-    readonly cwd: string;
-    readonly environment: NodeJS.ProcessEnv;
-  }) {
-    const { client } = yield* withCodexAppServerClient({
-      ...codexCloudCommand(input.binaryPath, input.environment),
-      cwd: input.cwd,
-      environment: input.environment,
-    });
-    const models: CodexCloudCatalogModel[] = [];
-    let cursor: string | null | undefined = undefined;
-    do {
-      const response: CodexSchema.V2ModelListResponse = yield* client.request(
-        "model/list",
-        cursor ? { cursor } : {},
-      );
-      for (const model of response.data) {
-        if (model.hidden) continue;
-        models.push({
-          slug: model.model,
-          name: model.displayName.trim() || model.model,
-        });
-      }
-      cursor = response.nextCursor;
-    } while (cursor);
-    return models;
-  },
-);
+const CLOUD_MODEL_PROBE_MS = 5_000;
 
 export const discoverCodexCloudModels = Effect.fn("CodexCloudProvider.discoverModels")(
   function* (input: {
@@ -125,14 +96,31 @@ export const discoverCodexCloudModels = Effect.fn("CodexCloudProvider.discoverMo
     readonly cwd: string;
     readonly environment: NodeJS.ProcessEnv;
   }) {
-    const cached = yield* readCodexModelsCache(input.environment);
-    if (cached.length > 0) return cached;
-    return yield* discoverCodexAppServerModels(input).pipe(
+    const startupWorkScope = yield* Scope.Scope;
+    const models = yield* Effect.gen(function* () {
+      const { client, initialize, spawnedAtMs } = yield* openCodexProbe({
+        ...codexCloudCommand(input.binaryPath, input.environment),
+        startupWorkScope,
+        cwd: input.cwd,
+        environment: providerProbeEnvironment(input.environment),
+      });
+      return yield* requestCodexChatGptModels({
+        client,
+        codexHome: initialize.codexHome,
+        spawnedAtMs,
+        deadlineMs: spawnedAtMs + CLOUD_MODEL_PROBE_MS,
+      });
+    }).pipe(
       Effect.scoped,
-      Effect.timeoutOption("5 seconds"),
-      Effect.orElseSucceed(() => Option.none<ReadonlyArray<CodexCloudCatalogModel>>()),
-      Effect.map(Option.getOrElse((): ReadonlyArray<CodexCloudCatalogModel> => [])),
+      Effect.timeout(CLOUD_MODEL_PROBE_MS),
+      Effect.orElseSucceed(() => undefined),
     );
+    const visible = models?.filter((model) => !model.hidden);
+    if (!visible?.length) return yield* readCodexModelsCache(input.environment);
+    return visible.map((model) => ({
+      slug: model.model,
+      name: model.displayName.trim() || model.model,
+    }));
   },
 );
 
