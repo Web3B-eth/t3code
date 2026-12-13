@@ -89,7 +89,10 @@ emit({ type: "thread.started", thread_id: "${UUID}" });
 emit({ type: "turn.started" });
 const command = { id: "item_0", type: "command_execution", command: "pwd", aggregated_output: "", exit_code: null };
 emit({ type: "item.started", item: { ...command, status: "in_progress" } });
-if (prompt === "disconnect") {
+if (prompt === "interaction-disconnect") {
+  emit({ type: "item.completed", item: { id: "item_1", type: "error", message: "This cloud turn requested an unsupported interaction. Open it in another client to continue." } });
+}
+if (prompt === "disconnect" || prompt === "interaction-disconnect") {
   console.error("Error: app-server stream disconnected: Cloud stream ended. Reopen the conversation to reconnect.");
   process.exitCode = 1;
   return;
@@ -392,7 +395,7 @@ describe("Codex Cloud exec", () => {
       }).pipe(Effect.scoped, Effect.provide(services)),
   );
 
-  it.live.each(["disconnect", "disconnect-eof"] as const)(
+  it.live.each(["disconnect", "disconnect-eof", "interaction-disconnect"] as const)(
     "settles a mid-turn Cloud %s as interrupted and keeps the thread resumable",
     (prompt) =>
       Effect.gen(function* () {
@@ -408,9 +411,19 @@ describe("Codex Cloud exec", () => {
         const interruptResult = projection.turnItems.find(
           (item) => item.type === "run_interrupt_result",
         );
-        expect(
-          interruptResult?.type === "run_interrupt_result" ? interruptResult.message : null,
-        ).toContain(UUID);
+        const reason =
+          interruptResult?.type === "run_interrupt_result" ? interruptResult.message : null;
+        expect(reason).toContain(UUID);
+        if (prompt === "interaction-disconnect") {
+          expect(projection.turnItems.find((item) => item.type === "system_notice")).toMatchObject({
+            level: "warning",
+            message: expect.stringContaining("sign-in"),
+          });
+          expect(reason).toContain("requested input");
+          expect(reason).not.toContain("send a follow-up");
+        } else {
+          expect(reason).toContain("send a follow-up");
+        }
         expect(projection.turnItems.find((item) => item.type === "command_execution")?.status).toBe(
           "interrupted",
         );
