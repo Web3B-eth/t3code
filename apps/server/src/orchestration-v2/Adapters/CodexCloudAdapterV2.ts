@@ -130,10 +130,17 @@ const selectionChangeMessage = "Start a new thread to change the Codex Cloud mod
 const isCloudThreadId = Schema.is(CloudThreadId);
 const isCloudStreamDisconnectError = (message: string | undefined) =>
   message !== undefined && /app-server stream disconnected|cloud stream ended/iu.test(message);
-const cloudStreamDisconnectReason = (cloudThreadId: string | null | undefined) =>
-  cloudThreadId
+const cloudStreamDisconnectReason = (
+  cloudThreadId: string | null | undefined,
+  requestedInput: boolean,
+) => {
+  if (requestedInput && cloudThreadId) {
+    return `Disconnected after Codex Cloud requested input. Check thread ${cloudThreadId} in ChatGPT for a pending request before retrying. T3 Code cannot retrieve missed output.`;
+  }
+  return cloudThreadId
     ? `Disconnected from Codex Cloud while running. Thread ${cloudThreadId} may still finish in Codex Cloud, though T3 Code cannot fetch missed output. Check Codex Cloud or send a follow-up to resume.`
     : "Disconnected from Codex Cloud while running. The turn may still finish in Codex Cloud, though T3 Code cannot fetch missed output.";
+};
 const turnFailure = (message: string) =>
   makeProviderFailure({
     message,
@@ -331,6 +338,7 @@ export const createCodexCloudAdapterV2 = Effect.fn("CodexCloudAdapterV2.create")
           >();
           let sawThread = false;
           let malformed = false;
+          let requestedInput = false;
           let streamError: string | undefined;
           let failed: string | undefined;
           let complete:
@@ -359,7 +367,7 @@ export const createCodexCloudAdapterV2 = Effect.fn("CodexCloudAdapterV2.create")
               Stream.filter((line) => line.trim().length > 0),
               Stream.runForEach(
                 Effect.fnUntraced(function* (line) {
-                  const event = decodeCodexCloudLine(line);
+                  let event = decodeCodexCloudLine(line);
                   if (event === null) {
                     malformed = true;
                     return;
@@ -430,6 +438,22 @@ export const createCodexCloudAdapterV2 = Effect.fn("CodexCloudAdapterV2.create")
                     default: {
                       if (!control.started) return;
                       const now = yield* DateTime.now;
+                      // The CLI replaces every Cloud server request with the same warning.
+                      if (
+                        event.item.type === "error" &&
+                        event.item.message ===
+                          "This cloud turn requested an unsupported interaction. Open it in another client to continue."
+                      ) {
+                        requestedInput = true;
+                        event = {
+                          ...event,
+                          item: {
+                            ...event.item,
+                            message:
+                              "Codex Cloud needs input that T3 Code can’t show, such as an app sign-in or approval. Open this conversation in ChatGPT to review the request.",
+                          },
+                        };
+                      }
                       const entry = items.get(event.item.id) ?? {
                         ordinal: items.size + 1,
                         startedAt: now,
@@ -596,7 +620,12 @@ export const createCodexCloudAdapterV2 = Effect.fn("CodexCloudAdapterV2.create")
               status,
               failure: null,
               ...(streamDisconnected
-                ? { reason: cloudStreamDisconnectReason(thread.nativeThreadRef?.nativeId) }
+                ? {
+                    reason: cloudStreamDisconnectReason(
+                      thread.nativeThreadRef?.nativeId,
+                      requestedInput,
+                    ),
+                  }
                 : {}),
             });
           }
