@@ -31,6 +31,7 @@ import {
   type OrchestratorV2ScenarioStep,
 } from "../testkit/OrchestratorScenario.ts";
 import { layerWithRegistry, makeReplayServerConfig } from "../testkit/ProviderReplayHarness.ts";
+import { codexCloudPrompt } from "./codexCloudPrompt.ts";
 import { createCodexCloudAdapterV2 } from "./CodexCloudAdapterV2.ts";
 
 const UUID = "12345678-1234-1234-1234-123456789abc";
@@ -77,8 +78,9 @@ if (args[0] === "app-server") {
   });
   return;
 }
-const prompt = fs.readFileSync(0, "utf8");
-fs.appendFileSync(process.env.TEST_CODEX_INVOCATIONS, JSON.stringify({ args, prompt, cwd: process.cwd() }) + "\n");
+const input = fs.readFileSync(0, "utf8");
+const prompt = input.replace(/^<t3_cloud_context>[\s\S]*?<\/t3_cloud_context>\n\n/u, "");
+fs.appendFileSync(process.env.TEST_CODEX_INVOCATIONS, JSON.stringify({ args, prompt: input, cwd: process.cwd() }) + "\n");
 const emit = (event) => console.log(JSON.stringify(event));
 if (prompt === "disconnect-before-start") {
   console.error("Error: app-server stream disconnected: Cloud stream ended. Reopen the conversation to reconnect.");
@@ -278,6 +280,32 @@ const services = IdAllocator.layer.pipe(
 );
 
 describe("Codex Cloud exec", () => {
+  it.live("keeps host credentials and local instructions out of the Cloud prompt", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cloud-origin-" });
+      const path = yield* Path.Path;
+      const git = path.join(dir, ".git");
+      yield* fs.makeDirectory(path.join(git, "refs"), { recursive: true });
+      yield* fs.makeDirectory(path.join(git, "objects"));
+      const head = "a".repeat(40);
+      yield* fs.writeFileString(path.join(git, "HEAD"), head + "\n");
+      yield* fs.writeFileString(path.join(dir, "AGENTS.md"), "host-only");
+      const origin = (url: string) =>
+        fs.writeFileString(path.join(git, "config"), `[remote "origin"]\nurl = ${url}\n`);
+      yield* origin("https://user:private-value@github.com/Acme/Repo.git?access=private-value");
+      const prompt = yield* codexCloudPrompt(dir, "task");
+      expect(prompt).toContain("github.com/acme/repo");
+      expect(prompt).toContain(head);
+      expect(prompt).not.toMatch(/private-value|host-only/u);
+      expect(prompt).not.toContain(dir);
+      yield* origin("file:///private-value/acme/repo");
+      const local = yield* codexCloudPrompt(dir, "task");
+      expect(local).not.toContain("private-value");
+      expect(local).not.toContain(head);
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  );
+
   it.live("projects items, persists the Cloud UUID, and resumes that UUID on the next run", () =>
     Effect.gen(function* () {
       const { projection, invocations } = yield* runScenario({
@@ -320,7 +348,9 @@ describe("Codex Cloud exec", () => {
           "--",
           "-",
         ],
-        prompt: "--first prompt",
+        prompt: expect.stringMatching(
+          /^<t3_cloud_context>[\s\S]*AGENTS\.md[\s\S]*<\/t3_cloud_context>\n\n--first prompt$/u,
+        ),
       });
       expect(second).toEqual({
         args: [
@@ -472,7 +502,10 @@ describe("Codex Cloud exec", () => {
         steps: [{ type: "message", text: "interrupt" }],
       });
       expect(projection.runs[0]?.status).toBe("running");
-      expect(yield* invocations).toMatchObject([{ prompt: "interrupt" }, { signal: "SIGINT" }]);
+      expect(yield* invocations).toMatchObject([
+        { prompt: expect.stringMatching(/\n\ninterrupt$/u) },
+        { signal: "SIGINT" },
+      ]);
     }).pipe(Effect.scoped, Effect.provide(services)),
   );
 

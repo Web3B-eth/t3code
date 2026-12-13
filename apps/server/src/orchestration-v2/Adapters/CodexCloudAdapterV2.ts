@@ -32,6 +32,7 @@ import {
   codexCloudCommand,
   codexCloudEnvironment,
 } from "../../provider/CodexCloudProvider.ts";
+import { codexCloudPrompt } from "./codexCloudPrompt.ts";
 import { CloudThreadId, decodeCodexCloudLine, projectCodexCloudItem } from "./codexCloudJsonl.ts";
 
 const capabilities = (supportsInterrupt: boolean): OrchestrationV2ProviderCapabilities => ({
@@ -295,7 +296,13 @@ export const createCodexCloudAdapterV2 = Effect.fn("CodexCloudAdapterV2.create")
           args.push("-i", path);
         }
         // Codex rejects empty stdin even with images. An explicit empty prompt supports image-only turns.
-        const prompt = input.message.text.trim().length > 0 ? input.message.text : "";
+        const text = input.message.text.trim().length > 0 ? input.message.text : "";
+        const prompt =
+          nativeId == null
+            ? yield* codexCloudPrompt(cwd, text).pipe(
+                Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+              )
+            : text;
         args.push("--", prompt ? "-" : "");
         const launch = codexCloudCommand(binaryPath, environment);
         const command = yield* resolveSpawnCommand(
