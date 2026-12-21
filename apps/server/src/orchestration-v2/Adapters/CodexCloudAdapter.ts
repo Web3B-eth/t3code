@@ -2,7 +2,6 @@ import {
   type CodexCloudSettings,
   ProviderSetupError,
   ProviderThreadId,
-  type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
   type ProviderInstanceId,
@@ -35,99 +34,12 @@ import {
 import { codexCloudPrompt } from "./codexCloudPrompt.ts";
 import { CloudThreadId, decodeCodexCloudLine, projectCodexCloudItem } from "./codexCloudJsonl.ts";
 
-const capabilities = (supportsInterrupt: boolean): OrchestrationV2ProviderCapabilities => ({
-  sessions: {
-    supportsMultipleProviderThreadsPerSession: false,
-    supportsModelSwitchInSession: false,
-    supportsProviderSwitchingViaHandoff: true,
-    supportsRuntimeModeSwitchInSession: false,
-    pendingRequestsSurviveRestart: false,
-  },
-  threads: {
-    canCreateEmptyThread: false,
-    canReadThreadSnapshot: false,
-    canRollbackThread: false,
-    canForkThread: false,
-    canForkFromTurn: false,
-    canForkFromSubagentThread: false,
-    exposesNativeThreadId: true,
-  },
-  turns: {
-    exposesNativeTurnId: false,
-    emitsTurnStarted: true,
-    emitsTurnCompleted: true,
-    supportsInterrupt,
-    supportsActiveSteering: false,
-    supportsSteeringByInterruptRestart: false,
-    supportsQueuedMessages: true,
-    terminalStatusQuality: "weak",
-  },
-  streaming: {
-    streamsAssistantText: false,
-    streamsReasoning: false,
-    streamsToolOutput: true,
-    streamsPlanText: false,
-    emitsMessageCompleted: true,
-  },
-  tools: {
-    exposesToolItemIds: true,
-    emitsToolStarted: true,
-    emitsToolCompleted: true,
-    emitsToolOutput: true,
-    supportsMcpTools: true,
-    supportsDynamicToolCallbacks: false,
-  },
-  approvals: {
-    supportsCommandApproval: false,
-    supportsFileReadApproval: false,
-    supportsFileChangeApproval: false,
-    supportsApplyPatchApproval: false,
-    approvalsHaveNativeRequestIds: false,
-    approvalCallbacksAreLiveOnly: false,
-    approvalsCanOriginateFromSubagents: false,
-  },
-  planning: {
-    emitsPlanUpdated: false,
-    emitsTodoList: true,
-    emitsProposedPlan: false,
-    supportsStructuredQuestions: false,
-    planDeltasHaveItemIds: false,
-  },
-  subagents: {
-    supportsSubagents: false,
-    exposesSubagentThreadIds: false,
-    emitsSubagentLifecycle: false,
-    canWaitForSubagents: false,
-    canCloseSubagents: false,
-    canForkSubagentThread: false,
-  },
-  context: {
-    acceptsSystemContext: false,
-    acceptsDeveloperContext: false,
-    acceptsSyntheticUserContext: false,
-    canGenerateSummaries: false,
-    canConsumeHandoffSummaries: true,
-    supportsDeltaHandoff: true,
-    supportsFullThreadHandoff: true,
-    maxRecommendedHandoffChars: null,
-  },
-  checkpointing: {
-    appCanCheckpointFilesystem: false,
-    supportsNestedCheckpointScopes: false,
-    providerCanRollbackConversation: false,
-    providerRollbackReturnsSnapshot: false,
-    providerCanReadConversationSnapshot: false,
-  },
-  identity: {
-    nativeThreadIds: "strong",
-    nativeTurnIds: "none",
-    nativeItemIds: "weak",
-    nativeRequestIds: "none",
-  },
-  runtimePolicy: { enforcement: "client-boundary" },
-});
+import {
+  codexCloudCapabilities,
+  codexCloudSelectionTransition,
+  selectionChangeMessage,
+} from "./CodexCloudAdapterSupport.ts";
 
-const selectionChangeMessage = "Start a new thread to change the Codex Cloud model or environment.";
 const isCloudThreadId = Schema.is(CloudThreadId);
 const isCloudStreamDisconnectError = (message: string | undefined) =>
   message !== undefined && /app-server stream disconnected|cloud stream ended/iu.test(message);
@@ -152,7 +64,7 @@ const turnFailure = (message: string) =>
         : "provider_error",
   });
 
-export const createCodexCloudAdapterV2 = Effect.fn("CodexCloudAdapterV2.create")(function* (input: {
+export const createCodexCloudAdapter = Effect.fn("CodexCloudAdapter.create")(function* (input: {
   readonly instanceId: ProviderInstanceId;
   readonly config: CodexCloudSettings;
   readonly binaryPath: string;
@@ -166,7 +78,7 @@ export const createCodexCloudAdapterV2 = Effect.fn("CodexCloudAdapterV2.create")
   const fs = yield* FileSystem.FileSystem;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const platform = yield* HostProcess.Platform;
-  const providerCapabilities = capabilities(platform !== "win32");
+  const providerCapabilities = codexCloudCapabilities(platform !== "win32");
   const protocolError = (detail: string) =>
     new ProviderAdapter.ProviderAdapterProtocolError({ driver, detail });
   const setupError = (detail: string) =>
@@ -176,25 +88,14 @@ export const createCodexCloudAdapterV2 = Effect.fn("CodexCloudAdapterV2.create")
       detail,
     });
 
-  return ProviderAdapter.ProviderAdapterV2.of({
+  return ProviderAdapter.ProviderAdapter.of({
     driver,
     instanceId,
-    getCapabilities: Effect.fn("CodexCloudAdapterV2.getCapabilities")(() =>
+    getCapabilities: Effect.fn("CodexCloudAdapter.getCapabilities")(() =>
       Effect.succeed(providerCapabilities),
     ),
-    planSelectionTransition: Effect.fn("CodexCloudAdapterV2.planSelectionTransition")(
-      ({ current, target }) =>
-        Effect.succeed(
-          current.model === target.model &&
-            codexCloudEnvironment(config, current) === codexCloudEnvironment(config, target)
-            ? { type: "apply_on_next_turn" }
-            : {
-                type: "reject",
-                reason: selectionChangeMessage,
-              },
-        ),
-    ),
-    openSession: Effect.fn("CodexCloudAdapterV2.openSession")(function* (session) {
+    planSelectionTransition: codexCloudSelectionTransition(config),
+    openSession: Effect.fn("CodexCloudAdapter.openSession")(function* (session) {
       let health = yield* snapshot.getSnapshot;
       if (health.status !== "ready" && health.enabled) health = yield* snapshot.refresh;
       if (health.status !== "ready" || !health.enabled) {
@@ -209,10 +110,10 @@ export const createCodexCloudAdapterV2 = Effect.fn("CodexCloudAdapterV2.create")
       const scope = yield* Scope.Scope;
       const now = yield* DateTime.now;
       const queue = yield* Effect.acquireRelease(
-        Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>(),
+        Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>(),
         Queue.shutdown,
       );
-      const emit = (event: ProviderAdapter.ProviderAdapterV2Event) => Queue.offer(queue, event);
+      const emit = (event: ProviderAdapter.ProviderAdapterEvent) => Queue.offer(queue, event);
       type ActiveTurn = {
         readonly id: OrchestrationV2ProviderTurn["id"];
         readonly providerThreadId: ProviderThreadId;
@@ -227,8 +128,8 @@ export const createCodexCloudAdapterV2 = Effect.fn("CodexCloudAdapterV2.create")
         status: "idle" as const,
         providerSessionId: session.providerSessionId,
       });
-      const startTurn = Effect.fn("CodexCloudAdapterV2.startTurn")(function* (
-        input: ProviderAdapter.ProviderAdapterV2TurnInput,
+      const startTurn = Effect.fn("CodexCloudAdapter.startTurn")(function* (
+        input: ProviderAdapter.ProviderAdapterTurnInput,
       ) {
         const refuse = (detail: string) =>
           new ProviderAdapter.ProviderAdapterTurnStartError({
@@ -658,7 +559,7 @@ export const createCodexCloudAdapterV2 = Effect.fn("CodexCloudAdapterV2.create")
           lastError: null,
         },
         events: Stream.fromQueue(queue),
-        ensureThread: Effect.fn("CodexCloudAdapterV2.ensureThread")(function* (input) {
+        ensureThread: Effect.fn("CodexCloudAdapter.ensureThread")(function* (input) {
           const existing = input.existingProviderThread;
           const { threadId } = input;
           const now = yield* DateTime.now;
@@ -694,7 +595,7 @@ export const createCodexCloudAdapterV2 = Effect.fn("CodexCloudAdapterV2.create")
               providerThreadId: providerThread.id,
             }),
           ),
-        interruptTurn: Effect.fn("CodexCloudAdapterV2.interruptTurn")(function* ({
+        interruptTurn: Effect.fn("CodexCloudAdapter.interruptTurn")(function* ({
           providerThread,
           providerTurnId,
         }) {
@@ -745,7 +646,7 @@ export const createCodexCloudAdapterV2 = Effect.fn("CodexCloudAdapterV2.create")
           Effect.fail(protocolError("Codex Cloud does not support rolling back a conversation")),
         forkThread: () =>
           Effect.fail(protocolError("Codex Cloud does not support forking a conversation")),
-      } satisfies ProviderAdapter.ProviderAdapterV2SessionRuntime;
+      } satisfies ProviderAdapter.ProviderAdapterSessionRuntime;
     }),
   });
 });
