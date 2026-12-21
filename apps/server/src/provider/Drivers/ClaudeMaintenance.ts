@@ -30,6 +30,7 @@ const update = makePackageManagedProviderMaintenanceResolver({
   mise: { tool: "claude" },
   nativeUpdate: {
     args: ["update"],
+    env: (context) => context.env,
     // On Unix the native launcher links into ${XDG_DATA_HOME:-~/.local/share}/claude/versions; a
     // plain file at ~/.local/bin/claude is a wrapper whose owner `claude update` cannot see.
     isCommandPath: (commandPath) => {
@@ -44,10 +45,12 @@ const update = makePackageManagedProviderMaintenanceResolver({
   },
 });
 
-const readUpdateChannel = Effect.fn("ClaudeMaintenance.readUpdateChannel")(function* () {
+const readUpdateChannel = Effect.fn("ClaudeMaintenance.readUpdateChannel")(function* (
+  updateEnv: NodeJS.ProcessEnv | undefined,
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const environment = yield* HostProcess.Environment;
+  const environment = { ...(yield* HostProcess.Environment), ...updateEnv };
   const platform = yield* HostProcess.Platform;
   const managedDirectory =
     platform === "darwin"
@@ -57,8 +60,10 @@ const readUpdateChannel = Effect.fn("ClaudeMaintenance.readUpdateChannel")(funct
         : "/etc/claude-code";
   const dropInDirectory = path.join(managedDirectory, "managed-settings.d");
   const dropIns = yield* fs.readDirectory(dropInDirectory).pipe(Effect.orElseSucceed(() => []));
-  // The updater inherits the server's config directory, not the instance's homePath.
-  const configDirectory = yield* resolveClaudeHomePath({ homePath: "" }, environment);
+  const home = platform === "win32" ? environment.USERPROFILE : environment.HOME;
+  const configDirectory = yield* resolveClaudeHomePath({ homePath: "" }, environment).pipe(
+    Effect.provideService(HostProcess.HomeDirectory, home || (yield* HostProcess.HomeDirectory)),
+  );
   const settingsPaths = [
     path.join(configDirectory, "settings.json"),
     path.join(managedDirectory, "managed-settings.json"),
@@ -81,7 +86,7 @@ const resolveClaudeMaintenance = Effect.fn("ClaudeMaintenance.resolve")(function
   capabilities: ProviderMaintenanceCapabilities,
 ) {
   if (capabilities.update?.lockKey !== "claudeAgent-native") return capabilities;
-  const channel = yield* readUpdateChannel();
+  const channel = yield* readUpdateChannel(capabilities.update.env);
   const client = yield* HttpClient.HttpClient;
   const url = `${NATIVE_RELEASES}/${channel}`;
   return {
