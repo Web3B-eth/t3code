@@ -354,6 +354,8 @@ export function HtmlRenderDocument(props: {
   readonly threadRef?: ScopedThreadRef | undefined;
   readonly onContentHeight?: (height: number) => void;
   readonly onUnhandledEscape?: () => void;
+  readonly inert?: boolean;
+  readonly onLoad?: (() => void) | undefined;
   /** Keeps the page's scrollIntoView calls from scrolling the host, for frames inline in the chat. */
   readonly containScroll?: boolean | undefined;
   /** Reports fullscreen changes so virtualized rows can stay mounted. */
@@ -521,9 +523,11 @@ export function HtmlRenderDocument(props: {
         sandbox="allow-scripts allow-forms"
         // Lets a page's video or image viewer take the screen.
         allow="fullscreen"
+        inert={props.inert}
         loading={props.onUnhandledEscape === undefined ? "lazy" : "eager"}
         onLoad={(event) => {
           setLoaded(true);
+          props.onLoad?.();
           const frame = event.currentTarget;
           // A navigation can leave the frame element focused while keys still go to the old document.
           if (

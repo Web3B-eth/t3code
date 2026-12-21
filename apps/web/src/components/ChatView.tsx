@@ -3760,6 +3760,28 @@ export default function ChatView(props: ChatViewProps) {
   const onExpandDraftImage = useStableCallback((preview: ExpandedImagePreview) => {
     openExpandedImagePreview(routeThreadKey, preview);
   });
+  const canCommentOnHtml =
+    canOperateThread &&
+    composerMounted &&
+    isServerThread &&
+    displayedTimelineKey === routeThreadKey;
+  const addHtmlComment = useStableCallback((threadKey: string, text: string) => {
+    const composer = composerRef.current;
+    if (
+      !canCommentOnHtml ||
+      currentRouteThreadKeyRef.current !== threadKey ||
+      composerDraftTargetKey !== threadKey ||
+      composer?.getAttachmentTargetKey() !== threadKey ||
+      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
+      isRevertingCheckpoint ||
+      isSendBusy ||
+      composerSendHeld ||
+      pendingUserInputs.length > 0
+    )
+      return false;
+    const separator = promptRef.current ? "\n\n" : "";
+    return composer.insertTextAtEnd(separator + text, { focus: false });
+  });
   const canAttachPreviewFile =
     canOperateThread &&
     supportsAttachmentUploads &&
@@ -4351,6 +4373,7 @@ export default function ChatView(props: ChatViewProps) {
                   onRevertToTurnCount={onRevertTimelineTurnStable}
                   onUseArtifactTemplate={insertArtifactTemplateStable}
                   onSendAppMessage={sendAppMessageStable}
+                  onAddHtmlComment={canCommentOnHtml ? addHtmlComment : undefined}
                   isRevertingCheckpoint={isRevertingCheckpoint}
                   onImageExpand={onExpandTimelineImageStable}
                   onFileOpen={openFileAttachmentStable}

@@ -86,6 +86,61 @@ describe("HtmlRenderDocument", () => {
     await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
   });
 
+  it("keeps a sketch note through reflow and a refused insertion, with the new unzoomed area", async () => {
+    const src = URL.createObjectURL(
+      new Blob(['<button onclick="this.textContent = 1 + Number(this.textContent)">0</button>'], {
+        type: "text/html",
+      }),
+    );
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    const add = vi.fn(() => true).mockReturnValueOnce(false);
+    const onClose = vi.fn();
+    await using _screen = await render(
+      <HtmlRenderDialog
+        src={src}
+        htmlRender={{ attachmentId: "sample-html", title: "Sample", height: 230 }}
+        commentTarget={{ threadKey: "thread", appearance: "light", add }}
+        onClose={onClose}
+      />,
+    );
+
+    const dialog = page.getByRole("dialog");
+    const frame = page.frameLocator(dialog.getByTitle("Sample"));
+    await frame.getByRole("button", { name: "0" }).click();
+    const comment = page.getByRole("button", { name: "Comment", exact: true });
+    const surface = page.getByRole("group", { name: /Click to pin/ });
+    const note = page.getByRole("textbox", { name: "Add a comment" });
+    const submit = page.getByRole("button", { name: "Add to chat" });
+    await comment.click();
+    await surface.click({ position: { x: 60, y: 60 } });
+    await note.fill("Keep this value");
+    await page.getByRole("button", { name: "Zoom in" }).click();
+    await expect.element(note).not.toBeInTheDocument();
+    await surface.dropTo(surface, {
+      sourcePosition: { x: 200, y: 150 },
+      targetPosition: { x: 50, y: 75 },
+    });
+    await expect.element(note).toHaveValue("Keep this value");
+    await submit.click();
+    await expect.element(note).toHaveValue("Keep this value");
+    await submit.click();
+    expect(add).toHaveBeenLastCalledWith(
+      "thread",
+      expect.stringMatching(
+        /^Sketch “Sample” · attachment sample-html · light · frame \d+×230 CSS px · rectangle x=40 y=60 w=120 h=60 from top left\nKeep this value$/,
+      ),
+    );
+    await page.getByRole("button", { name: "Reset zoom" }).click();
+    await frame.getByRole("button", { name: "1" }).click();
+    await comment.click();
+    await surface.click();
+    await note.fill("Discard");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(note).not.toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(add).toHaveBeenCalledTimes(2);
+  });
+
   it("reports the page's first height and ignores messages from other windows", async () => {
     using pageUrl = (() => {
       const page = `<script>parent.postMessage(${JSON.stringify(sizeChanged(321))}, "*");</script>`;

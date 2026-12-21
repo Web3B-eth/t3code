@@ -13,10 +13,12 @@ import { useEffect, useState } from "react";
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
 import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
 
+import { useHtmlRenderComment, type HtmlCommentTarget } from "./HtmlRenderComment";
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { HtmlRenderDialog } from "./HtmlRenderDialog";
+import { cn } from "~/lib/utils";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -38,6 +40,7 @@ function rememberContentHeight(attachmentId: string, height: number) {
 export function HtmlRenderFrame(props: {
   readonly environmentId: EnvironmentId;
   readonly htmlRender: HtmlRenderReference;
+  readonly commentTarget?: HtmlCommentTarget | undefined;
   readonly threadRef: ScopedThreadRef | undefined;
   readonly onFullscreenChange?: (fullscreen: boolean) => void;
 }) {
@@ -55,6 +58,7 @@ export function HtmlRenderFrame(props: {
     measuredContentHeights.get(attachmentId),
   );
   const height = htmlRenderFrameHeight(props.htmlRender, width, contentHeight);
+  const { watchInline, ...comment } = useHtmlRenderComment(props, width, height);
   const fileName = htmlRenderFileName(title);
   const resource = {
     _tag: "attachment" as const,
@@ -76,7 +80,7 @@ export function HtmlRenderFrame(props: {
   const { onFullscreenChange } = props;
   // Tied to the viewer's lifetime: unmounting while expanded must still release
   // the timeline's follow pin, which a close handler alone never reaches.
-  const expanded = expandedSrc !== null;
+  const expanded = expandedSrc !== null || comment.active;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the parent's fullscreen pin while expanded and releases it on collapse or unmount
   useEffect(() => {
     if (!expanded) return;
@@ -93,6 +97,8 @@ export function HtmlRenderFrame(props: {
             title={title}
             threadRef={props.threadRef}
             className="block size-full"
+            inert={comment.active}
+            onLoad={comment.onLoad}
             containScroll
             onContentHeight={(height) => {
               rememberContentHeight(attachmentId, height);
@@ -100,44 +106,56 @@ export function HtmlRenderFrame(props: {
             }}
             onFullscreenChange={onFullscreenChange}
           />
-          <div className="absolute end-2 top-2 flex gap-1 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/html-render:opacity-100 pointer-coarse:opacity-100">
-            <SharedTooltipTrigger
-              render={
-                <Button
-                  aria-label={gt`Open full screen`}
-                  size="icon-xs"
-                  variant="glass"
-                  onClick={async () => {
-                    const url =
-                      loaded !== null && loaded.expiresAt - Date.now() > MIN_URL_LIFE_MS
-                        ? src
-                        : await refresh().catch(() => null);
-                    if (url !== null) {
-                      const fullscreenUrl = new URL(url, window.location.href);
-                      fullscreenUrl.searchParams.set(HTML_RENDER_FULLSCREEN_PARAM, "");
-                      setExpandedSrc(fullscreenUrl.href);
-                    } else
-                      toastManager.add({
-                        type: "error",
-                        title: gt`Page unavailable`,
-                        description: gt`Reconnect to the environment and try again.`,
-                      });
-                  }}
-                />
-              }
-              label={
-                <>
-                  <T>Open full screen</T>
-                </>
-              }
-              side="left"
+          <div ref={watchInline} className="pointer-events-none absolute inset-0 p-2">
+            {comment.overlay}
+            <div
+              className={cn(
+                "pointer-events-auto top-2 flex w-fit gap-1 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/html-render:opacity-100 pointer-coarse:opacity-100",
+                props.commentTarget ? "sticky ms-auto" : "absolute end-2",
+              )}
             >
-              <Maximize2Icon className="size-3.5" />
-            </SharedTooltipTrigger>
+              {comment.button}
+              {!comment.active && (
+                <SharedTooltipTrigger
+                  render={
+                    <Button
+                      aria-label={gt`Open full screen`}
+                      size="icon-xs"
+                      variant="glass"
+                      onClick={async () => {
+                        const url =
+                          loaded !== null && loaded.expiresAt - Date.now() > MIN_URL_LIFE_MS
+                            ? src
+                            : await refresh().catch(() => null);
+                        if (url !== null) {
+                          const fullscreenUrl = new URL(url, window.location.href);
+                          fullscreenUrl.searchParams.set(HTML_RENDER_FULLSCREEN_PARAM, "");
+                          setExpandedSrc(fullscreenUrl.href);
+                        } else
+                          toastManager.add({
+                            type: "error",
+                            title: gt`Page unavailable`,
+                            description: gt`Reconnect to the environment and try again.`,
+                          });
+                      }}
+                    />
+                  }
+                  label={
+                    <>
+                      <T>Open full screen</T>
+                    </>
+                  }
+                  side="left"
+                >
+                  <Maximize2Icon className="size-3.5" />
+                </SharedTooltipTrigger>
+              )}
+            </div>
           </div>
           {expandedSrc !== null ? (
             <HtmlRenderDialog
               src={expandedSrc}
+              commentTarget={props.commentTarget}
               htmlRender={props.htmlRender}
               threadRef={props.threadRef}
               onClose={() => setExpandedSrc(null)}
