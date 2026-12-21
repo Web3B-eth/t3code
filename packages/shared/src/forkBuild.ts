@@ -1,5 +1,5 @@
 // Signed builds use depth-one checkouts, so the upstream commit must travel with the release.
-const upstreamBase = "64fe9a63cd58";
+const upstreamBase = "7d83e0cad934";
 
 export const isForkVersion = (version: string) => /^\d+\.\d+\.\d+-fork\.\d+$/.test(version);
 
