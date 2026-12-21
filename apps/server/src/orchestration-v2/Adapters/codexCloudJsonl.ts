@@ -133,13 +133,13 @@ export function decodeCodexCloudLine(line: string) {
 }
 
 type ItemProjection = Extract<
-  ProviderAdapter.ProviderAdapterV2Event,
+  ProviderAdapter.ProviderAdapterEvent,
   { type: "turn_item.updated" | "message.updated" }
 >;
 
 export function projectCodexCloudItem(input: {
   readonly event: Extract<typeof Event.Type, { readonly item: unknown }>;
-  readonly turn: ProviderAdapter.ProviderAdapterV2TurnInput;
+  readonly turn: ProviderAdapter.ProviderAdapterTurnInput;
   readonly providerTurnId: ProviderTurnId;
   readonly ids: IdAllocator.IdAllocatorV2Derive;
   readonly ordinal: number;

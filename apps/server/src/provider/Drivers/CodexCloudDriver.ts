@@ -22,7 +22,11 @@ import * as Scope from "effect/Scope";
 import { ChildProcessSpawner } from "effect/process";
 
 import { ServerConfig } from "../../config.ts";
-import { createCodexCloudAdapterV2 } from "../../orchestration-v2/Adapters/CodexCloudAdapterV2.ts";
+import { makeLazyProviderAdapter } from "@t3tools/provider-core/server/lazyAdapter";
+import {
+  codexCloudCapabilities,
+  codexCloudSelectionTransition,
+} from "../../orchestration-v2/Adapters/CodexCloudAdapterSupport.ts";
 import {
   CODEX_CLOUD_DRIVER,
   CODEX_CLOUD_NAME,
@@ -164,12 +168,21 @@ export const CodexCloudDriver = {
           }),
       ),
     );
-    const orchestrationAdapter = yield* createCodexCloudAdapterV2({
+    const capabilities = codexCloudCapabilities((yield* HostProcess.Platform) !== "win32");
+    const orchestrationAdapter = yield* makeLazyProviderAdapter({
       instanceId,
-      config,
-      binaryPath,
-      environment: processEnv,
-      snapshot,
+      driver: CODEX_CLOUD_DRIVER,
+      getCapabilities: () => Effect.succeed(capabilities),
+      planSelectionTransition: codexCloudSelectionTransition(config),
+      loadModule: () => import("../../orchestration-v2/Adapters/CodexCloudAdapter.ts"),
+      create: ({ createCodexCloudAdapter }) =>
+        createCodexCloudAdapter({
+          instanceId,
+          config,
+          binaryPath,
+          environment: processEnv,
+          snapshot,
+        }),
     });
     return {
       instanceId,

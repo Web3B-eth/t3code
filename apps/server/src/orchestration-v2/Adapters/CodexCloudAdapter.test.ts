@@ -25,14 +25,17 @@ import {
   readCodexModelsCache,
 } from "../../provider/CodexCloudProvider.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
-import { materializeFixtureInput } from "../testkit/fixtures/shared.ts";
+import { materializeFixtureInput } from "../../../testkit/fixtures/shared.ts";
 import {
   runOrchestratorV2Scenario,
   type OrchestratorV2ScenarioStep,
-} from "../testkit/OrchestratorScenario.ts";
-import { layerWithRegistry, makeReplayServerConfig } from "../testkit/ProviderReplayHarness.ts";
+} from "../../../testkit/OrchestratorScenario.ts";
+import {
+  layerWithRegistry,
+  makeReplayServerConfig,
+} from "../../../testkit/ProviderReplayHarness.ts";
 import { codexCloudPrompt } from "./codexCloudPrompt.ts";
-import { createCodexCloudAdapterV2 } from "./CodexCloudAdapterV2.ts";
+import { createCodexCloudAdapter } from "./CodexCloudAdapter.ts";
 
 const UUID = "12345678-1234-1234-1234-123456789abc";
 const instanceId = ProviderInstanceId.make("cloudFixture");
@@ -221,7 +224,7 @@ const runScenario = Effect.fn("test.runCodexCloudScenario")(function* (input: {
         driver,
         instanceId,
       };
-      const adapter = yield* createCodexCloudAdapterV2({
+      const adapter = yield* createCodexCloudAdapter({
         instanceId,
         binaryPath: cli.binaryPath,
         environment: cli.env,
