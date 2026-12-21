@@ -24,21 +24,46 @@ const UpdateChannelSettings = fromLenientJson(
 );
 const NativeVersion = Schema.String.check(Schema.isPattern(/^\d+\.\d+\.\d+$/));
 
+const launcher = /\/\.local\/bin\/claude(?:\.exe)?$/i;
+const defaultInstall = /\/\.local\/share\/claude\//i;
+const versionedInstall = /\/claude\/versions\//i;
+
+function installPrefix(commandPath: string, suffix: RegExp) {
+  const normalized = commandPath.replaceAll("\\", "/");
+  if (!/^(?:[a-z]:)?\//i.test(normalized)) return undefined;
+  const match = suffix.exec(normalized);
+  if (!match) return undefined;
+  // Slice the original spelling and keep the separator for / and drive roots.
+  const prefix = commandPath.slice(0, match.index);
+  return !prefix || /^[a-z]:$/i.test(prefix) ? commandPath.slice(0, match.index + 1) : prefix;
+}
+
 const update = makePackageManagedProviderMaintenanceResolver({
   provider: ProviderDriverKind.make("claudeAgent"),
   npmPackageName: "@anthropic-ai/claude-code",
   mise: { tool: "claude" },
   nativeUpdate: {
     args: ["update"],
-    env: (context) => context.env,
+    env: ({ resolvedCommandPath, realCommandPath, platform }) => {
+      // Accounts can share a launcher. Claude relinks it under HOME and stores versions under XDG_DATA_HOME.
+      const home =
+        installPrefix(resolvedCommandPath, launcher) ??
+        installPrefix(resolvedCommandPath, defaultInstall) ??
+        installPrefix(realCommandPath, defaultInstall);
+      if (!home) return {};
+      const data =
+        installPrefix(realCommandPath, versionedInstall) ??
+        installPrefix(resolvedCommandPath, versionedInstall);
+      return platform === "win32" ? { USERPROFILE: home } : { HOME: home, XDG_DATA_HOME: data };
+    },
     // On Unix the native launcher links into ${XDG_DATA_HOME:-~/.local/share}/claude/versions; a
     // plain file at ~/.local/bin/claude is a wrapper whose owner `claude update` cannot see.
     isCommandPath: (commandPath) => {
       const normalized = normalizeCommandPath(commandPath);
       return (
         normalized.endsWith("/.local/bin/claude.exe") ||
-        normalized.includes("/.local/share/claude/") ||
-        normalized.includes("/claude/versions/")
+        defaultInstall.test(normalized) ||
+        versionedInstall.test(normalized)
       );
     },
     requiresCommandPath: true,
