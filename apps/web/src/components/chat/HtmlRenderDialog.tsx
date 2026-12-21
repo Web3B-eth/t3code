@@ -11,6 +11,7 @@ import { useRef, useState } from "react";
 import { observeResize } from "~/lib/observeResize";
 import { textDirection } from "~/textDirection";
 
+import { useHtmlRenderComment, type HtmlCommentTarget } from "./HtmlRenderComment";
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
@@ -20,6 +21,7 @@ export function HtmlRenderDialog(props: {
   readonly onCite?: ((text: string) => boolean) | undefined;
   readonly src: string;
   readonly htmlRender: HtmlRenderReference;
+  readonly commentTarget?: HtmlCommentTarget | undefined;
   readonly threadRef?: ScopedThreadRef | undefined;
   readonly onComplete?: () => void;
   readonly onClose: () => void;
@@ -41,8 +43,10 @@ export function HtmlRenderDialog(props: {
   // Zoom divides the page's layout width, so the page reflows to fill the card
   // at every level, and the frame is as tall as the page so only the card scrolls.
   const height = htmlRenderFitHeight(props.htmlRender, width / zoom, contentHeight);
+  const comment = useHtmlRenderComment(props, width, height, zoom);
+  const dismiss = comment.active ? comment.cancel : props.onClose;
   return (
-    <Dialog open onOpenChange={(open) => !open && props.onClose()}>
+    <Dialog open onOpenChange={(open) => !open && dismiss()}>
       <DialogPopup
         variant="media"
         showCloseButton={false}
@@ -68,6 +72,8 @@ export function HtmlRenderDialog(props: {
               <div className="relative" style={{ zoom, height }}>
                 <HtmlRenderDocument
                   key={props.src}
+                  inert={comment.active}
+                  onLoad={comment.onLoad}
                   frameRef={previewRef}
                   src={props.src}
                   title={title}
@@ -79,8 +85,9 @@ export function HtmlRenderDialog(props: {
                   onCite={props.onCite}
                   onAskInSideChat={props.onAskInSideChat}
                   onSelectionHandled={props.onClose}
-                  onUnhandledEscape={props.onClose}
+                  onUnhandledEscape={dismiss}
                 />
+                {comment.overlay}
               </div>
             </div>
           </div>
@@ -89,6 +96,7 @@ export function HtmlRenderDialog(props: {
               {title}
             </span>
             <div className="flex shrink-0 items-center gap-1">
+              {comment.button}
               <Button
                 aria-label={gt`Zoom out`}
                 size="icon-sm"

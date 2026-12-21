@@ -463,9 +463,18 @@ export function HtmlRenderTimelineRow({
         <HtmlRenderFrame
           onCite={selectionAction(ctx.onCiteAssistantText)}
           onAskInSideChat={selectionAction(ctx.onAskAssistantTextInSideChat)}
-          key={row.htmlRender.attachmentId}
+          key={JSON.stringify([ctx.routeThreadKey, row.htmlRender.attachmentId])}
           environmentId={ctx.activeThreadEnvironmentId}
           htmlRender={row.htmlRender}
+          commentTarget={
+            ctx.canOperateThread && ctx.onAddHtmlComment && ctx.threadRef
+              ? {
+                  threadKey: ctx.routeThreadKey,
+                  appearance: ctx.resolvedTheme,
+                  add: ctx.onAddHtmlComment,
+                }
+              : undefined
+          }
           threadRef={ctx.threadRef ?? undefined}
           onFullscreenChange={onFullscreenChange}
         />
