@@ -3,7 +3,7 @@ import { EnvironmentId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { ChevronRightIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, plural, part, Var } from "gt-react";
-import { Fragment, type RefObject, useRef } from "react";
+import { Fragment, type ReactNode, type RefObject, useRef } from "react";
 
 import { environmentThreadShells } from "~/state/threads";
 import {
@@ -50,6 +50,7 @@ interface UpdateEverythingDialogProps {
   readonly rows: ReadonlyArray<UpdateEverythingRow>;
   readonly restarts: ReadonlyArray<RestartingMachine>;
   readonly onConfirm: () => void;
+  readonly secondaryAction?: ReactNode;
   /** Overrides the "Update N machines?" title, for an update-track switch. */
   readonly title?: string;
   readonly confirmLabel?: string;
@@ -102,6 +103,7 @@ function UpdateEverythingDialogContent({
   rows,
   restarts,
   onConfirm,
+  secondaryAction,
   cancelRef,
   title,
   confirmLabel,
@@ -133,7 +135,9 @@ function UpdateEverythingDialogContent({
   const updating = rows.filter((row) => row.app !== null || row.providers.length > 0);
   const skipped = rows.filter((row) => row.skipped !== null);
   const hasNothingToUpdate = title === undefined && updating.length === 0;
-  const hasBody = notes.length > 0 || updating.length > 0 || skipped.length > 0;
+  const onlySecondaryAction = hasNothingToUpdate && skipped.length === 0 && secondaryAction != null;
+  const hasBody =
+    secondaryAction != null || notes.length > 0 || updating.length > 0 || skipped.length > 0;
 
   return (
     <>
@@ -143,9 +147,11 @@ function UpdateEverythingDialogContent({
             (updating.length === 0
               ? checking
                 ? gt`Checking for updates…`
-                : skipped.length > 0
-                  ? gt`Nothing to update`
-                  : gt`Up to date`
+                : onlySecondaryAction
+                  ? gt`Updates`
+                  : skipped.length > 0
+                    ? gt`Nothing to update`
+                    : gt`Up to date`
               : gt`${plural(
                   { count: updating.length },
                   {
@@ -278,6 +284,7 @@ function UpdateEverythingDialogContent({
                 </CollapsiblePanel>
               </Collapsible>
             ) : null}
+            {secondaryAction}
           </div>
         </ScrollArea>
       ) : null}
@@ -322,12 +329,14 @@ function UpdateEverythingDialogContent({
         <AlertDialogClose ref={cancelRef} render={<Button variant="outline" disabled={busy} />}>
           <T>Cancel</T>
         </AlertDialogClose>
-        <Button
-          disabled={disabledReason !== null || busy || hasNothingToUpdate}
-          onClick={onConfirm}
-        >
-          {confirmLabel ?? gt({ context: "verb, confirms the update" })`Update`}
-        </Button>
+        {!onlySecondaryAction ? (
+          <Button
+            disabled={disabledReason !== null || busy || hasNothingToUpdate}
+            onClick={onConfirm}
+          >
+            {confirmLabel ?? gt({ context: "verb, confirms the update" })`Update`}
+          </Button>
+        ) : null}
       </AlertDialogFooter>
     </>
   );

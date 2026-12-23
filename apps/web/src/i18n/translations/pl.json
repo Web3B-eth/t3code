@@ -13869,6 +13869,7 @@
   "4ac4425e9c5460e8": "Nie udało się wczytać tego elementu.",
   "bbb158c9f8808458": "Nie udało się opublikować komentarza",
   "c0a2d58ea50122a3": "Tracker go odrzucił.",
+  "afbce7d8191570b4": "Kliknij, aby umieścić pinezkę, lub przeciągnij, aby zaznaczyć obszar",
   "687d9e0b04e5d23e": "Dodaj komentarz",
   "c28af7f82321f337": "Zostaw komentarz",
   "39e1686dc3a77742": "Notatka wewnętrzna",
@@ -17002,6 +17003,14 @@
   "739ae9d3715dd287": "Nie udało się skopiować wersji do schowka.",
   "159a22a3fe191ef2": "Nie udało się skopiować wersji",
   "e747678bca485d48": ["Kopiuj wersję ", ["version"]],
+  "02c178c40c5b10cf": "Zmień bazę forka",
+  "cbed2563382aee61": "Nie udało się otworzyć szkicu zmiany bazy",
+  "2f459f4a432a1392": "Połącz dokładnie jeden fork w systemie Linux z dostępem agenta do projektu T3 Code.",
+  "676eb316d848fe0d": [
+    "Otwórz szkic na ",
+    ["machine"],
+    ", aby zmienić bazę forka na wersję stabilną i zaktualizować oba komputery, gdy będą bezczynne."
+  ],
   "18040c4f55f3b533": "Wersja",
   "fd1d2853467e6195": "Kopiuj wersję",
   "9b43664a04147b5d": "Nie udało się przygotować ACP.",

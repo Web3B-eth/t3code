@@ -145,6 +145,30 @@ it("loads the emitted packaged boot entry and backend cache preload", async () =
       NodePath.join(outputDirectory, "backend.mjs"),
       `import { getCompileCacheDir } from 'node:module'; console.log(getCompileCacheDir() ? 'cached' : 'uncached');`,
     );
+    const forkHome = NodePath.join(directory, "home");
+    const verifyHome = `require('node:assert/strict').equal(require('node:os').homedir(), process.env.EXPECTED_HOME);`;
+    if (NodePath.sep === "/") {
+      await NodeFSP.writeFile(NodePath.join(outputDirectory, "main.cjs"), verifyHome);
+      for (const isolated of [true, false]) {
+        const child = NodeChildProcess.spawnSync(
+          process.execPath,
+          [NodePath.join(outputDirectory, "boot.cjs")],
+          {
+            encoding: "utf8",
+            timeout: 10000,
+            env: {
+              ...process.env,
+              HOME: directory,
+              T3CODE_HOME: directory,
+              T3CODE_FORK_HOME: isolated ? forkHome : undefined,
+              EXPECTED_HOME: isolated ? forkHome : directory,
+            },
+          },
+        );
+        assert.equal(child.status, 0, child.stderr);
+      }
+      await NodeFSP.writeFile(NodePath.join(outputDirectory, "main.cjs"), fixture);
+    }
     for (const disabled of [false, true]) {
       for (const args of [
         [NodePath.join(outputDirectory, "boot.cjs")],

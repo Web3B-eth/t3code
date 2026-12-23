@@ -12804,6 +12804,7 @@
   "4ac4425e9c5460e8": "Não foi possível carregar este item.",
   "bbb158c9f8808458": "Não foi possível publicar o comentário",
   "c0a2d58ea50122a3": "O rastreador recusou.",
+  "afbce7d8191570b4": "Clique para fixar um ponto ou arraste para marcar uma área",
   "687d9e0b04e5d23e": "Adicionar um comentário",
   "c28af7f82321f337": "Deixe um comentário",
   "39e1686dc3a77742": "Nota interna",
@@ -15665,6 +15666,14 @@
   "739ae9d3715dd287": "Falha ao copiar a versão para a área de transferência.",
   "159a22a3fe191ef2": "Não foi possível copiar a versão",
   "e747678bca485d48": ["Copiar versão ", ["version"]],
+  "02c178c40c5b10cf": "Fazer rebase do fork",
+  "cbed2563382aee61": "Não foi possível abrir o rascunho do rebase",
+  "2f459f4a432a1392": "Conecte um único fork Linux com acesso de agente ao projeto T3 Code.",
+  "676eb316d848fe0d": [
+    "Abra um rascunho em ",
+    ["machine"],
+    " para fazer rebase sobre a versão estável e atualizar as duas máquinas quando estiverem ociosas."
+  ],
   "18040c4f55f3b533": "Versão",
   "fd1d2853467e6195": "Copiar versão",
   "9b43664a04147b5d": "Não foi possível preparar o ACP.",

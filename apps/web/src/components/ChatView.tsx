@@ -3760,6 +3760,35 @@ export default function ChatView(props: ChatViewProps) {
   const onExpandDraftImage = useStableCallback((preview: ExpandedImagePreview) => {
     openExpandedImagePreview(routeThreadKey, preview);
   });
+  const canCommentOnHtml =
+    canOperateThread &&
+    composerMounted &&
+    isServerThread &&
+    displayedTimelineKey === routeThreadKey;
+  const addHtmlComment = useStableCallback(
+    (threadKey: string, citation: AssistantCitation, focus: boolean) => {
+      const composer = composerRef.current;
+      if (
+        !canCommentOnHtml ||
+        currentRouteThreadKeyRef.current !== threadKey ||
+        composerDraftTargetKey !== threadKey ||
+        composer?.getAttachmentTargetKey() !== threadKey ||
+        !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
+        isRevertingCheckpoint ||
+        isSendBusy ||
+        composerSendHeld ||
+        pendingUserInputs.length > 0
+      )
+        return false;
+      // Text after a table row or a closing code fence becomes part of it, so start a new paragraph.
+      const lastLine = promptRef.current.trimEnd().split("\n").at(-1) ?? "";
+      const separator = /\||^\s*(?:`{3}|~{3})/.test(lastLine) ? "\n\n" : "";
+      return composer.insertTextAtEnd(
+        separator + formatAssistantCitationForComposer(citation, citation.comment),
+        { ensureLeadingBoundary: separator === "", focus },
+      );
+    },
+  );
   const canAttachPreviewFile =
     canOperateThread &&
     supportsAttachmentUploads &&
@@ -4351,6 +4380,7 @@ export default function ChatView(props: ChatViewProps) {
                   onRevertToTurnCount={onRevertTimelineTurnStable}
                   onUseArtifactTemplate={insertArtifactTemplateStable}
                   onSendAppMessage={sendAppMessageStable}
+                  onAddHtmlComment={canCommentOnHtml ? addHtmlComment : undefined}
                   isRevertingCheckpoint={isRevertingCheckpoint}
                   onImageExpand={onExpandTimelineImageStable}
                   onFileOpen={openFileAttachmentStable}

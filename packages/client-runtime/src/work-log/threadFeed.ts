@@ -201,6 +201,8 @@ type RawThreadFeedEntry = (
       readonly id: string;
       readonly createdAt: string;
       readonly runId: RunId | null;
+      /** Comments on a sketch cite the tool item, as sketches have no message id. */
+      readonly itemId: TurnItemId;
       readonly render: HtmlRenderReference;
     }
   | {
@@ -1452,7 +1454,9 @@ export function threadFeedEntryMatchesSource(
   sourceId: string,
 ): boolean {
   if (entry.type === "message") return entry.id === sourceId;
-  if (entry.type === "sent-message") return entry.itemId === sourceId;
+  if (entry.type === "sent-message" || entry.type === "html-render") {
+    return entry.itemId === sourceId;
+  }
   if (entry.type !== "activity-group") return false;
   const item = entry.activities?.[0]?.projectedItem.item;
   return item?.type === "proposed_plan" && item.id === sourceId;
@@ -3513,6 +3517,7 @@ export function buildThreadFeed(
         historyEndOrdinal: item.ordinal,
         createdAt,
         runId: item.runId,
+        itemId: item.id,
         render,
       };
       projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });

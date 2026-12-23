@@ -43,6 +43,8 @@ import {
 import { codexAppServerArgs } from "../codexLaunchArgs.ts";
 import { CodexDriver, CodexHomeParentWatcher } from "./CodexDriver.ts";
 import * as CodexAdapterSupport from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
+import * as ProviderInstallationGate from "../ProviderInstallationGate.ts";
+import { CodexCloudDriver } from "./CodexCloudDriver.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as PortScanner from "../../preview/PortScanner.ts";
@@ -602,6 +604,16 @@ it.layer(layerTest)("CodexDriver", (it) => {
         });
 
         const update = (yield* instance.snapshot.resolveMaintenance()).update;
+        const cloud = yield* CodexCloudDriver.create({
+          instanceId: ProviderInstanceId.make("cloud-installer"),
+          displayName: "Cloud installer test",
+          enabled: false,
+          environment: [],
+          config: { binaryPath },
+        }).pipe(Effect.provide(ProviderInstallationGate.layer));
+        const cloudUpdate = (yield* cloud.snapshot.resolveMaintenance()).update;
+        expect(cloudUpdate?.command).toEqual(update?.command);
+        expect(cloudUpdate?.lockKey).toEqual(update?.lockKey);
         if (fixture.npmOwned) {
           expect(update).toMatchObject({
             executable: "npm",

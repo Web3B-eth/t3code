@@ -1,0 +1,314 @@
+import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, type AssistantCitation } from "@t3tools/contracts";
+import { sketchCitationText } from "@t3tools/shared/assistantCitations";
+import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
+import { useGT } from "gt-react";
+import { MessageSquarePlusIcon, XIcon } from "lucide-react";
+import { useRef, useState, type PointerEvent } from "react";
+
+import { isCommentSubmitShortcut } from "../diffs/commentSubmitShortcut";
+import { Button } from "../ui/button";
+import { Popover, PopoverPopup } from "../ui/popover";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Textarea } from "../ui/textarea";
+import { AssistantCitationCommentTooLong } from "./AssistantCitationCommentEditor";
+
+export interface HtmlCommentTarget {
+  readonly threadKey: string;
+  readonly appearance: "light" | "dark";
+  /** Where the sketch is in the conversation, for the citation to lead back to. */
+  readonly source: Pick<AssistantCitation, "environmentId" | "threadId" | "messageId">;
+  /** Focuses the composer after the citation, unless a dialog still covers it. */
+  readonly add: (threadKey: string, citation: AssistantCitation, focus: boolean) => boolean;
+}
+
+interface Point {
+  x: number;
+  y: number;
+}
+
+function position(event: PointerEvent<HTMLDivElement>) {
+  const box = event.currentTarget;
+  const bounds = box.getBoundingClientRect();
+  const axis = (offset: number, length: number, size: number) =>
+    Math.round(Math.max(0, Math.min(1, offset / length)) * size);
+  return {
+    x: axis(event.clientX - bounds.left, bounds.width, box.clientWidth),
+    y: axis(event.clientY - bounds.top, bounds.height, box.clientHeight),
+  };
+}
+
+function markFromDrag(start: Point, end: Point, zoom: number) {
+  const width = Math.abs(end.x - start.x);
+  const height = Math.abs(end.y - start.y);
+  return Math.max(width, height) * zoom < 4
+    ? { ...start, width: 0, height: 0 }
+    : {
+        x: Math.min(start.x, end.x),
+        y: Math.min(start.y, end.y),
+        width: Math.max(1, width),
+        height: Math.max(1, height),
+      };
+}
+
+interface CommentProps {
+  htmlRender: HtmlRenderReference;
+  commentTarget?: HtmlCommentTarget | undefined;
+}
+
+export function useHtmlRenderComment(
+  { htmlRender, commentTarget }: CommentProps,
+  width: number,
+  height: number,
+  zoom?: number,
+) {
+  const gt = useGT();
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState("");
+  const [revision, setRevision] = useState(0);
+  const active = open && commentTarget !== undefined;
+  const cancel = () => {
+    setOpen(false);
+    setNote("");
+  };
+  // Only user input outside the frame and its portaled editor ends inline mode.
+  // The composer can take focus programmatically while the sketch is still in use.
+  const watchInline = (container: HTMLDivElement) => {
+    const onLeave = (event: Event) => {
+      const target = event.target;
+      if (
+        target instanceof Element &&
+        !container.contains(target) &&
+        !target.closest("[data-html-comment-editor]")
+      ) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", onLeave, true);
+    document.addEventListener("keydown", onLeave, true);
+    return () => {
+      document.removeEventListener("pointerdown", onLeave, true);
+      document.removeEventListener("keydown", onLeave, true);
+    };
+  };
+  const label = active ? gt`Cancel` : gt({ context: "verb, submit button" })`Comment`;
+  const button = commentTarget && (
+    <SharedTooltipTrigger
+      label={label}
+      render={
+        <Button
+          aria-label={label}
+          size={zoom === undefined ? "icon-xs" : "sm"}
+          variant={zoom === undefined ? "glass" : "overlay"}
+          onClick={active ? cancel : () => setOpen(true)}
+        />
+      }
+    >
+      {active ? <XIcon /> : <MessageSquarePlusIcon />}
+      {zoom === undefined ? null : label}
+    </SharedTooltipTrigger>
+  );
+  return {
+    active,
+    cancel,
+    button,
+    watchInline: active ? watchInline : undefined,
+    onLoad: active ? () => setRevision((value) => value + 1) : undefined,
+    // A reflow or navigation invalidates the coordinates, but keep the text for reselection.
+    overlay: active && (
+      <HtmlCommentOverlay
+        key={JSON.stringify([width, height, zoom, revision, commentTarget.appearance])}
+        zoom={zoom ?? 1}
+        inline={zoom === undefined}
+        htmlRender={htmlRender}
+        target={commentTarget}
+        note={note}
+        onChange={setNote}
+        onCancel={cancel}
+      />
+    ),
+  };
+}
+
+function focusSurface(element: HTMLDivElement | null) {
+  element?.focus({ preventScroll: true });
+}
+
+function HtmlCommentOverlay(props: {
+  zoom: number;
+  inline: boolean;
+  htmlRender: HtmlRenderReference;
+  target: HtmlCommentTarget;
+  note: string;
+  onChange: (text: string) => void;
+  onCancel: () => void;
+}) {
+  const gt = useGT();
+  const anchor = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const [selection, setSelection] = useState<{
+    start: Point;
+    end: Point;
+    pointerId: number | null;
+    width: number;
+    height: number;
+  } | null>(null);
+  const [failed, setFailed] = useState(false);
+  const mark = selection && markFromDrag(selection.start, selection.end, props.zoom);
+  const comment = props.note.trim();
+  const tooLong = comment.length > ASSISTANT_CITATION_MAX_COMMENT_LENGTH;
+  const update = (event: PointerEvent<HTMLDivElement>, finished: boolean) => {
+    if (event.pointerId !== selection?.pointerId) return;
+    setSelection({
+      ...selection,
+      end: position(event),
+      pointerId: finished ? null : event.pointerId,
+    });
+  };
+  const discardDrag = (event: PointerEvent<HTMLDivElement>) => {
+    const id = event.pointerId;
+    setSelection((current) => (current?.pointerId === id ? null : current));
+  };
+  const add = () => {
+    if (!mark || !selection || !comment || tooLong) return;
+    const { title, attachmentId } = props.htmlRender;
+    const text = sketchCitationText({
+      title,
+      attachmentId,
+      appearance: props.target.appearance,
+      frame: selection,
+      area: mark,
+    });
+    const citation: AssistantCitation = {
+      version: 1,
+      ...props.target.source,
+      text,
+      start: 0,
+      end: text.length,
+      prefix: "",
+      suffix: "",
+      comment,
+    };
+    const added = props.target.add(props.target.threadKey, citation, props.inline);
+    if (added) props.onCancel();
+    else setFailed(true);
+  };
+  const hint = gt`Click to pin or drag to mark an area`;
+  return (
+    <div
+      data-keybinding-capture
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+        event.preventDefault();
+        event.stopPropagation();
+        props.onCancel();
+      }}
+    >
+      <div
+        ref={focusSurface}
+        tabIndex={-1}
+        role="group"
+        aria-label={hint}
+        className="pointer-events-auto absolute inset-0 cursor-crosshair touch-none select-none overflow-clip ring-2 ring-inset ring-info/70 outline-none"
+        onPointerDown={(event) => {
+          if (!event.isPrimary || event.button !== 0) return;
+          event.preventDefault();
+          const box = event.currentTarget;
+          focusSurface(box);
+          box.setPointerCapture(event.pointerId);
+          const start = position(event);
+          setSelection({
+            start,
+            end: start,
+            pointerId: event.pointerId,
+            width: box.clientWidth,
+            height: box.clientHeight,
+          });
+          setFailed(false);
+        }}
+        onPointerMove={(event) => update(event, false)}
+        onPointerUp={(event) => update(event, true)}
+        onPointerCancel={discardDrag}
+        onLostPointerCapture={discardDrag}
+      >
+        {mark ? (
+          <div
+            ref={anchor}
+            className={
+              mark.width
+                ? "pointer-events-none absolute rounded-sm bg-info/15 ring-2 ring-info outline outline-white"
+                : "pointer-events-none absolute size-3 -translate-1/2 rounded-full bg-info shadow-md ring-2 ring-white"
+            }
+            style={{
+              left: mark.x,
+              top: mark.y,
+              ...(mark.width ? { width: mark.width, height: mark.height } : {}),
+            }}
+          />
+        ) : (
+          <span
+            style={{ zoom: 1 / props.zoom }}
+            className="pointer-events-none sticky top-2 mx-auto block w-fit max-w-[70%] rounded-full bg-black/80 px-3 py-1 text-center text-xs text-white"
+          >
+            {hint}
+          </span>
+        )}
+      </div>
+      {selection?.pointerId === null && (
+        <Popover
+          open
+          onOpenChange={(open, details) => {
+            if (!open && details.reason === "escape-key" && !details.event.isComposing)
+              props.onCancel();
+          }}
+        >
+          <PopoverPopup
+            data-html-comment-editor
+            data-keybinding-capture
+            anchor={anchor}
+            width="md"
+            padding="compact"
+            sideOffset={10}
+            initialFocus={input}
+            finalFocus={false}
+          >
+            <Textarea
+              ref={input}
+              size="sm"
+              rows={2}
+              aria-invalid={tooLong || undefined}
+              aria-label={gt`Add a comment`}
+              placeholder={gt`Add a comment…`}
+              dir="auto"
+              value={props.note}
+              onChange={(event) => props.onChange(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                if (
+                  !event.nativeEvent.isComposing &&
+                  isCommentSubmitShortcut(event, props.note, false)
+                ) {
+                  event.preventDefault();
+                  add();
+                }
+              }}
+            />
+            {failed && (
+              <p
+                role="alert"
+                className="mt-2 text-xs text-destructive"
+              >{gt`The composer is busy; try again once it is ready.`}</p>
+            )}
+            {tooLong && <AssistantCitationCommentTooLong />}
+            <div className="mt-2 flex justify-end gap-2">
+              <Button size="xs" variant="ghost" onClick={props.onCancel}>{gt`Cancel`}</Button>
+              <Button
+                size="xs"
+                disabled={!comment || tooLong}
+                onClick={add}
+              >{gt`Add to chat`}</Button>
+            </div>
+          </PopoverPopup>
+        </Popover>
+      )}
+    </div>
+  );
+}

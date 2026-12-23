@@ -9,6 +9,9 @@ import { getMessages, msg, T, useGT, useMessages } from "gt-react";
 import { type ComponentProps, type ReactNode, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { isForkVersion } from "@t3tools/shared/forkBuild";
+import { APP_VERSION } from "../../branding";
+import { useForkRebase } from "../useForkRebase";
 import { isElectron } from "../../env";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
@@ -280,6 +283,16 @@ export function SidebarUpdatePill() {
   return <SidebarUpdateControl />;
 }
 
+function ForkRebaseAction({ onOpened }: { onOpened: () => void }) {
+  const { denial, description, control } = useForkRebase(onOpened);
+  return (
+    <div className="flex flex-col items-start gap-3 rounded-lg border p-3 sm:flex-row sm:items-center">
+      <p className="flex-1 text-muted-foreground text-sm">{denial ?? description}</p>
+      {control}
+    </div>
+  );
+}
+
 function SidebarUpdateControl() {
   const state = useDesktopUpdateState();
   const gt = useGT();
@@ -326,9 +339,12 @@ function SidebarUpdateControl() {
   );
   const checkProviderUpdates = useCheckProviderUpdates();
   const providerCheckFailed = useAtomValue(providerUpdateCheckFailedAtom);
+  // The fork still needs the update menu when its release feed is off and providers are current.
+  const forkMenu = isForkVersion(APP_VERSION) && action === "none" && !isDownloading;
   const runsEverything = everything.hasUpdates && !isDownloading;
   // A local update alone still confirms through the dialog when it would leave servers behind.
   const confirmsEverything =
+    forkMenu ||
     runsEverything ||
     (localUpdateVersion !== null &&
       !isDownloading &&
@@ -348,7 +364,7 @@ function SidebarUpdateControl() {
     showCheckIcon,
   });
   const idleTooltip =
-    !showUpdateDetails && !showCheckIcon
+    !forkMenu && !showUpdateDetails && !showCheckIcon
       ? getDesktopUpdateIdleTooltip(state, updatesDenial, messages)
       : null;
   const tooltip = runsEverything
@@ -362,7 +378,7 @@ function SidebarUpdateControl() {
         : (idleTooltip?.title ?? gt`Check for updates`);
   const disabled = showCheckIcon
     ? true
-    : runsEverything
+    : runsEverything || forkMenu
       ? false
       : showUpdateDetails
         ? isDesktopUpdateButtonDisabled(state)
@@ -508,6 +524,9 @@ function SidebarUpdateControl() {
       }
       restarts={everything.restarts}
       checking={providerCheck === "dialog"}
+      secondaryAction={
+        forkMenu ? <ForkRebaseAction onOpened={() => setIsConfirmingEverything(false)} /> : null
+      }
       onConfirm={() => void runEverything()}
     />
   );
@@ -519,7 +538,7 @@ function SidebarUpdateControl() {
     getDesktopUpdateDisabledReason(state, updatesDenial, messages) === null;
 
   let control: ReactNode = null;
-  if (canRetryUpdateCheck || showUpdateDetails || showCheckIcon) {
+  if (forkMenu || canRetryUpdateCheck || showUpdateDetails || showCheckIcon) {
     const statusIcon = (
       <DesktopUpdateStatusIcon
         key={showCheckIcon ? checkAnimationKey : iconStatus}

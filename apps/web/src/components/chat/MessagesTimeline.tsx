@@ -350,6 +350,7 @@ interface MessagesTimelineProps {
   availableRevertTurnCounts?: ReadonlyMap<RunId | null, number> | undefined;
   onRevertToTurnCount: (targetTurnCount: number, messageId: MessageId) => void;
   onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
+  onAddHtmlComment?: TimelineRowSharedState["onAddHtmlComment"];
   onSendAppMessage?: (text: string) => Promise<void>;
   onRunShellCommand?: (command: string) => void;
   isRevertingCheckpoint: boolean;
@@ -473,6 +474,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   availableRevertTurnCounts,
   onRevertToTurnCount,
   onUseArtifactTemplate = NOOP_USE_ARTIFACT_TEMPLATE,
+  onAddHtmlComment,
   onSendAppMessage,
   onRunShellCommand,
   isRevertingCheckpoint,
@@ -713,7 +715,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
             (entry.kind === "message" &&
               entry.message.role === "assistant" &&
               entry.message.id === citationRequest.citation.messageId) ||
-            ((entry.kind === "sent-message" || entry.kind === "proposed-plan") &&
+            ((entry.kind === "sent-message" ||
+              entry.kind === "proposed-plan" ||
+              entry.kind === "html-render") &&
               entry.id === citationRequest.citation.messageId),
         )
       : undefined;
@@ -1525,6 +1529,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onImageExpand,
     onFileOpen,
     onUseArtifactTemplate,
+    onAddHtmlComment,
     onSendAppMessage,
     onAppFullscreenChange,
     onFileDownload,

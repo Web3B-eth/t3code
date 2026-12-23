@@ -23,6 +23,7 @@ export const APP_BASE_NAME = injectedDesktopAppBranding?.baseName ?? "T3 Code";
 export const APP_STAGE_LABEL =
   injectedDesktopAppBranding?.stageLabel ??
   resolveWebAppStageLabel({
+    appVersion: import.meta.env.APP_VERSION,
     hostedAppChannel: HOSTED_APP_CHANNEL,
     development: import.meta.env.DEV,
   });

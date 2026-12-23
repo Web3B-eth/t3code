@@ -12762,6 +12762,7 @@
   "4ac4425e9c5460e8": "No se pudo cargar este elemento.",
   "bbb158c9f8808458": "No se pudo publicar el comentario",
   "c0a2d58ea50122a3": "El gestor de issues lo rechazó.",
+  "afbce7d8191570b4": "Haz clic para poner un marcador o arrastra para marcar un área",
   "687d9e0b04e5d23e": "Añadir un comentario",
   "c28af7f82321f337": "Deja un comentario",
   "39e1686dc3a77742": "Nota interna",
@@ -15625,6 +15626,14 @@
   "739ae9d3715dd287": "No se pudo copiar la versión al portapapeles.",
   "159a22a3fe191ef2": "No se pudo copiar la versión",
   "e747678bca485d48": ["Copiar la versión ", ["version"]],
+  "02c178c40c5b10cf": "Rebasar el fork",
+  "cbed2563382aee61": "No se pudo abrir el borrador del rebase",
+  "2f459f4a432a1392": "Conecta un único fork de Linux con acceso de agente al proyecto T3 Code.",
+  "676eb316d848fe0d": [
+    "Abre un borrador en ",
+    ["machine"],
+    " para rebasar el fork sobre la versión estable y actualizar ambos equipos cuando estén inactivos."
+  ],
   "18040c4f55f3b533": "Versión",
   "fd1d2853467e6195": "Copiar versión",
   "9b43664a04147b5d": "No se pudo preparar el ACP.",

@@ -43,6 +43,18 @@ export type AssistantCitationSpeechTarget = {
   readonly persistentDraft?: VoiceInputPersistentDraft | undefined;
 };
 
+export function AssistantCitationCommentTooLong() {
+  const locale = useFormattingLocale();
+  return (
+    <p role="status" className="pt-1 text-xs text-destructive">
+      <T>
+        Comments can contain up to{" "}
+        <Var>{ASSISTANT_CITATION_MAX_COMMENT_LENGTH.toLocaleString(locale)}</Var> characters.
+      </T>
+    </p>
+  );
+}
+
 export function AssistantCitationCommentEditor({
   citation,
   inputRef,
@@ -65,7 +77,6 @@ export function AssistantCitationCommentEditor({
   editorRef?: Ref<AssistantCitationCommentEditorHandle>;
 }) {
   const gt = useGT();
-  const locale = useFormattingLocale();
   const [comment, setComment] = useState(citation.comment ?? "");
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
   const keepEditingRef = useRef<HTMLButtonElement>(null);
@@ -212,14 +223,7 @@ export function AssistantCitationCommentEditor({
           }}
         />
       </TextFieldDictationCover>
-      {commentTooLong ? (
-        <p role="status" className="pt-1 text-xs text-destructive">
-          <T>
-            Comments can contain up to{" "}
-            <Var>{ASSISTANT_CITATION_MAX_COMMENT_LENGTH.toLocaleString(locale)}</Var> characters.
-          </T>
-        </p>
-      ) : null}
+      {commentTooLong ? <AssistantCitationCommentTooLong /> : null}
       <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
         {confirmingDiscard ? (
           <p role="status" className="me-auto text-xs text-muted-foreground">

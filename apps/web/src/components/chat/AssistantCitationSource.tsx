@@ -1,5 +1,6 @@
 import type { LegendListRef } from "@legendapp/list/react";
 import type { AssistantCitation, MessageId, ScopedThreadRef } from "@t3tools/contracts";
+import { isSketchCitation } from "@t3tools/shared/assistantCitations";
 import { type M, useMessages, msg } from "gt-react";
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 import {
@@ -123,6 +124,8 @@ function observeAssistantCitationSource(
   m: M,
 ) {
   const activation = request.activationRef.current;
+  // A sketch is a frame with no text to find, so the whole frame is the cited passage.
+  const sketch = isSketchCitation(request.citation);
   if (activation.dismissed) return;
   const scrollNode = list.getScrollableNode();
   if (!(scrollNode instanceof HTMLElement)) return;
@@ -227,7 +230,7 @@ function observeAssistantCitationSource(
       ) {
         root.focus({ preventScroll: true });
       }
-      if (!range) {
+      if (!range && !sketch) {
         toastManager.add({
           type: "warning",
           title: m(msg("The quoted text has changed")),
@@ -235,11 +238,12 @@ function observeAssistantCitationSource(
         });
       }
     }
-    if (!range) {
+    if (sketch) {
+      root.dataset.citationHighlighted = "sketch";
+    } else if (!range) {
       finishHighlight();
       return;
-    }
-    if (view?.Highlight && registry) {
+    } else if (view?.Highlight && registry) {
       highlighted = new view.Highlight(range);
       registry.set("t3-assistant-citation", highlighted);
       ownedRange = range;
