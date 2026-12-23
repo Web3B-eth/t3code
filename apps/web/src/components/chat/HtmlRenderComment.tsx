@@ -1,3 +1,5 @@
+import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, type AssistantCitation } from "@t3tools/contracts";
+import { sketchCitationText } from "@t3tools/shared/assistantCitations";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import { useGT } from "gt-react";
 import { MessageSquarePlusIcon, XIcon } from "lucide-react";
@@ -12,7 +14,10 @@ import { Textarea } from "../ui/textarea";
 export interface HtmlCommentTarget {
   readonly threadKey: string;
   readonly appearance: "light" | "dark";
-  readonly add: (threadKey: string, text: string) => boolean;
+  /** Where the sketch is in the conversation, for the citation to lead back to. */
+  readonly source: Pick<AssistantCitation, "environmentId" | "threadId" | "messageId">;
+  /** Focuses the composer after the citation, unless a dialog still covers it. */
+  readonly add: (threadKey: string, citation: AssistantCitation, focus: boolean) => boolean;
 }
 
 interface Point {
@@ -112,6 +117,7 @@ export function useHtmlRenderComment(
       <HtmlCommentOverlay
         key={JSON.stringify([width, height, zoom, revision, commentTarget.appearance])}
         zoom={zoom ?? 1}
+        inline={zoom === undefined}
         htmlRender={htmlRender}
         target={commentTarget}
         note={note}
@@ -128,6 +134,7 @@ function focusSurface(element: HTMLDivElement | null) {
 
 function HtmlCommentOverlay(props: {
   zoom: number;
+  inline: boolean;
   htmlRender: HtmlRenderReference;
   target: HtmlCommentTarget;
   note: string;
@@ -161,10 +168,25 @@ function HtmlCommentOverlay(props: {
   const add = () => {
     if (!mark || !selection || !props.note.trim()) return;
     const { title, attachmentId } = props.htmlRender;
-    const { x, y, width, height } = mark;
-    const area = width ? `rectangle x=${x} y=${y} w=${width} h=${height}` : `pin x=${x} y=${y}`;
-    const text = `Sketch “${title.replace(/\s+/g, " ")}” · attachment ${attachmentId} · ${props.target.appearance} · frame ${selection.width}×${selection.height} CSS px · ${area} from top left\n${props.note.trim()}`;
-    if (props.target.add(props.target.threadKey, text)) props.onCancel();
+    const text = sketchCitationText({
+      title,
+      attachmentId,
+      appearance: props.target.appearance,
+      frame: selection,
+      area: mark,
+    });
+    const citation: AssistantCitation = {
+      version: 1,
+      ...props.target.source,
+      text,
+      start: 0,
+      end: text.length,
+      prefix: "",
+      suffix: "",
+      comment: props.note.trim(),
+    };
+    const added = props.target.add(props.target.threadKey, citation, props.inline);
+    if (added) props.onCancel();
     else setFailed(true);
   };
   const hint = gt`Click to pin or drag to mark an area`;
@@ -250,6 +272,7 @@ function HtmlCommentOverlay(props: {
               ref={input}
               size="sm"
               rows={2}
+              maxLength={ASSISTANT_CITATION_MAX_COMMENT_LENGTH}
               aria-label={gt`Add a comment`}
               placeholder={gt`Add a comment…`}
               dir="auto"

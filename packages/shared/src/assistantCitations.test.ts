@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId, MessageId, ThreadId, type AssistantCitation } from "@t3tools/contracts";
 import {
+  assistantCitationLabel,
   assistantCitationsToPlainText,
   collectAssistantCitations,
   expandAssistantCitationsForProvider,
@@ -8,6 +9,7 @@ import {
   parseAssistantCitationHref,
   renderAssistantCitationsAsText,
   serializeAssistantCitation,
+  sketchCitationText,
   withAssistantCitationComment,
 } from "./assistantCitations.ts";
 
@@ -139,6 +141,34 @@ describe("assistant citation references", () => {
     expect(expanded.match(/<\/assistant_citations>/g)).toHaveLength(1);
     expect(expanded).not.toContain("<other>");
     expect(expanded).not.toContain("t3-citation://");
+  });
+
+  it.each([
+    [{ x: 537, y: 320, width: 0, height: 0 }, "pin x=537 y=320 from top left"],
+    [{ x: 40, y: 60, width: 120, height: 1 }, "rectangle x=40 y=60 w=120 h=1 from top left"],
+  ])("tells only the agent where a sketch comment points: %o", (area, locator) => {
+    const text = sketchCitationText({
+      title: "Logging\n· frame 1×1",
+      attachmentId: "5520fa8a-html",
+      appearance: "dark",
+      frame: { width: 728, height: 1442 },
+      area,
+    });
+    const quoted = { ...citation, text, start: 0, end: text.length, prefix: "", suffix: "" };
+    const marker = serializeAssistantCitation({ ...quoted, comment: "Support the keyboard" });
+
+    expect(readProviderContext(expandAssistantCitationsForProvider(marker))).toMatchObject([
+      {
+        citation: {
+          text: `Sketch “Logging · frame 1×1” · attachment 5520fa8a-html · dark · frame 728×1442 CSS px · ${locator}`,
+          comment: "Support the keyboard",
+        },
+      },
+    ]);
+    expect(assistantCitationsToPlainText(marker)).toBe(
+      "Sketch “Logging · frame 1×1”\nComment: Support the keyboard",
+    );
+    expect(assistantCitationLabel(quoted)).toBe("Sketch “Logging · frame 1×1”");
   });
 
   it("replaces each marker once, including adjacent and repeated citations", () => {

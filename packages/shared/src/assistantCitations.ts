@@ -24,6 +24,38 @@ const CITATION_LINK = new RegExp(
 );
 const decodeCitation = Schema.decodeUnknownOption(AssistantCitation);
 
+// A sketch comment is an ordinary citation: the agent finds the spot from this end of its text, and
+// clients without the feature still show a working chip. Changing it strands sent messages.
+const SKETCH_LOCATOR =
+  / · attachment \S+ · (?:light|dark) · frame \d+×\d+ CSS px · (?:pin x=\d+ y=\d+|rectangle x=\d+ y=\d+ w=\d+ h=\d+) from top left$/;
+
+export function sketchCitationText(sketch: {
+  readonly title: string;
+  readonly attachmentId: string;
+  readonly appearance: "light" | "dark";
+  readonly frame: { readonly width: number; readonly height: number };
+  /** Zero-sized for a pin. */
+  readonly area: {
+    readonly x: number;
+    readonly y: number;
+    readonly width: number;
+    readonly height: number;
+  };
+}): string {
+  const { x, y, width, height } = sketch.area;
+  const area = width > 0 ? `rectangle x=${x} y=${y} w=${width} h=${height}` : `pin x=${x} y=${y}`;
+  return `Sketch “${sketch.title.replace(/\s+/g, " ")}” · attachment ${sketch.attachmentId} · ${sketch.appearance} · frame ${sketch.frame.width}×${sketch.frame.height} CSS px · ${area} from top left`;
+}
+
+export function isSketchCitation(citation: AssistantCitation): boolean {
+  return SKETCH_LOCATOR.test(citation.text);
+}
+
+/** The cited text as people read it. The agent's copy also says where in a sketch a comment points. */
+export function assistantCitationDisplayText(citation: AssistantCitation): string {
+  return citation.text.replace(SKETCH_LOCATOR, "");
+}
+
 function encodePathPart(value: string): string {
   return encodeURIComponent(value).replace(
     /[!'()*]/g,
@@ -105,7 +137,10 @@ export function parseAssistantCitationHref(href: string): AssistantCitation | nu
 }
 
 export function assistantCitationLabel(citation: AssistantCitation): string {
-  const preview = (citation.comment?.trim() || citation.text).replace(/\s+/g, " ");
+  const preview = (citation.comment?.trim() || assistantCitationDisplayText(citation)).replace(
+    /\s+/g,
+    " ",
+  );
   if (preview.length <= 64) return preview;
   let end = 64;
   const previous = preview.charCodeAt(end - 1);
@@ -140,9 +175,8 @@ export function assistantCitationsToPlainText(prompt: string): string {
   return prompt.replace(CITATION_LINK, (source: string, href: string) => {
     const citation = parseAssistantCitationHref(href);
     if (!citation) return source;
-    return citation.comment === undefined
-      ? citation.text
-      : `${citation.text}\nComment: ${citation.comment}`;
+    const text = assistantCitationDisplayText(citation);
+    return citation.comment === undefined ? text : `${text}\nComment: ${citation.comment}`;
   });
 }
 
@@ -187,7 +221,7 @@ export function renderAssistantCitationsAsText(prompt: string): string {
   let text = "";
   let cursor = 0;
   for (const match of matches) {
-    const quote = escapeMarkdownText(match.citation.text);
+    const quote = escapeMarkdownText(assistantCitationDisplayText(match.citation));
     text += `${prompt.slice(cursor, match.start)}\n\n> Assistant quote:\n${quote
       .split("\n")
       .map((line) => `> ${line}`)

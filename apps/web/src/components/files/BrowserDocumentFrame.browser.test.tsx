@@ -4,7 +4,7 @@ import {
   injectHtmlRenderBootstrap,
   readFilePreviewScroll,
 } from "@t3tools/shared/htmlRender";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -93,13 +93,18 @@ describe("HtmlRenderDocument", () => {
       }),
     );
     using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    const source = {
+      environmentId: EnvironmentId.make("environment"),
+      threadId: ThreadId.make("thread"),
+      messageId: MessageId.make("sketch-item"),
+    };
     const add = vi.fn(() => true).mockReturnValueOnce(false);
     const onClose = vi.fn();
     await using _screen = await render(
       <HtmlRenderDialog
         src={src}
         htmlRender={{ attachmentId: "sample-html", title: "Sample", height: 230 }}
-        commentTarget={{ threadKey: "thread", appearance: "light", add }}
+        commentTarget={{ threadKey: "thread", appearance: "light", source, add }}
         onClose={onClose}
       />,
     );
@@ -126,9 +131,14 @@ describe("HtmlRenderDocument", () => {
     await submit.click();
     expect(add).toHaveBeenLastCalledWith(
       "thread",
-      expect.stringMatching(
-        /^Sketch “Sample” · attachment sample-html · light · frame \d+×230 CSS px · rectangle x=40 y=60 w=120 h=60 from top left\nKeep this value$/,
-      ),
+      expect.objectContaining({
+        ...source,
+        text: expect.stringMatching(
+          /^Sketch “Sample” · attachment sample-html · light · frame \d+×230 CSS px · rectangle x=40 y=60 w=120 h=60 from top left$/,
+        ),
+        comment: "Keep this value",
+      }),
+      false,
     );
     await page.getByRole("button", { name: "Reset zoom" }).click();
     await frame.getByRole("button", { name: "1" }).click();

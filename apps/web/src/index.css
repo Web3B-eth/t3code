@@ -786,6 +786,15 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
       transparent
     );
   }
+  [data-citation-highlighted="sketch"] {
+    border-radius: var(--radius-lg);
+    box-shadow: 0 0 0 3px
+      color-mix(
+        in oklab,
+        var(--primary) calc(var(--assistant-citation-highlight-opacity) * 200%),
+        transparent
+      );
+  }
   body[data-citation-comment-highlights] ::highlight(t3-assistant-citation-comment) {
     background-color: color-mix(in oklab, var(--primary) 45%, transparent);
   }

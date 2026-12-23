@@ -3765,23 +3765,27 @@ export default function ChatView(props: ChatViewProps) {
     composerMounted &&
     isServerThread &&
     displayedTimelineKey === routeThreadKey;
-  const addHtmlComment = useStableCallback((threadKey: string, text: string) => {
-    const composer = composerRef.current;
-    if (
-      !canCommentOnHtml ||
-      currentRouteThreadKeyRef.current !== threadKey ||
-      composerDraftTargetKey !== threadKey ||
-      composer?.getAttachmentTargetKey() !== threadKey ||
-      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
-      isRevertingCheckpoint ||
-      isSendBusy ||
-      composerSendHeld ||
-      pendingUserInputs.length > 0
-    )
-      return false;
-    const separator = promptRef.current ? "\n\n" : "";
-    return composer.insertTextAtEnd(separator + text, { focus: false });
-  });
+  const addHtmlComment = useStableCallback(
+    (threadKey: string, citation: AssistantCitation, focus: boolean) => {
+      const composer = composerRef.current;
+      if (
+        !canCommentOnHtml ||
+        currentRouteThreadKeyRef.current !== threadKey ||
+        composerDraftTargetKey !== threadKey ||
+        composer?.getAttachmentTargetKey() !== threadKey ||
+        !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
+        isRevertingCheckpoint ||
+        isSendBusy ||
+        composerSendHeld ||
+        pendingUserInputs.length > 0
+      )
+        return false;
+      return composer.insertTextAtEnd(
+        formatAssistantCitationForComposer(citation, citation.comment),
+        { ensureLeadingBoundary: true, focus },
+      );
+    },
+  );
   const canAttachPreviewFile =
     canOperateThread &&
     supportsAttachmentUploads &&

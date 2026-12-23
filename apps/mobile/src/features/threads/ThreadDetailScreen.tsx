@@ -65,6 +65,7 @@ import type {
   UsageLimitsReport,
   RunId,
 } from "@t3tools/contracts";
+import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import {
   appendCodexArtifactTemplateUsePrompt,
   type CodexArtifactTemplate,
@@ -1102,7 +1103,13 @@ function ThreadDetailBody(
           if (item.type === "user_message" || item.type === "assistant_message") {
             return item.messageId === jumpMessageId;
           }
-          return item.type === "proposed_plan" && String(item.id) === String(jumpMessageId);
+          return (
+            String(item.id) === String(jumpMessageId) &&
+            (item.type === "proposed_plan" ||
+              (item.type === "dynamic_tool" &&
+                item.status === "completed" &&
+                htmlRenderFromToolItem(item) !== undefined))
+          );
         }));
   const historyForJump = props.historyControls;
   // History down to the message in one request; another page if it is not
