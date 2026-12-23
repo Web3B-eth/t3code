@@ -3765,23 +3765,30 @@ export default function ChatView(props: ChatViewProps) {
     composerMounted &&
     isServerThread &&
     displayedTimelineKey === routeThreadKey;
-  const addHtmlComment = useStableCallback((threadKey: string, text: string) => {
-    const composer = composerRef.current;
-    if (
-      !canCommentOnHtml ||
-      currentRouteThreadKeyRef.current !== threadKey ||
-      composerDraftTargetKey !== threadKey ||
-      composer?.getAttachmentTargetKey() !== threadKey ||
-      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
-      isRevertingCheckpoint ||
-      isSendBusy ||
-      composerSendHeld ||
-      pendingUserInputs.length > 0
-    )
-      return false;
-    const separator = promptRef.current ? "\n\n" : "";
-    return composer.insertTextAtEnd(separator + text, { focus: false });
-  });
+  const addHtmlComment = useStableCallback(
+    (threadKey: string, citation: AssistantCitation, focus: boolean) => {
+      const composer = composerRef.current;
+      if (
+        !canCommentOnHtml ||
+        currentRouteThreadKeyRef.current !== threadKey ||
+        composerDraftTargetKey !== threadKey ||
+        composer?.getAttachmentTargetKey() !== threadKey ||
+        !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
+        isRevertingCheckpoint ||
+        isSendBusy ||
+        composerSendHeld ||
+        pendingUserInputs.length > 0
+      )
+        return false;
+      // Text after a table row or a closing code fence becomes part of it, so start a new paragraph.
+      const lastLine = promptRef.current.trimEnd().split("\n").at(-1) ?? "";
+      const separator = /\||^\s*(?:`{3}|~{3})/.test(lastLine) ? "\n\n" : "";
+      return composer.insertTextAtEnd(
+        separator + formatAssistantCitationForComposer(citation, citation.comment),
+        { ensureLeadingBoundary: separator === "", focus },
+      );
+    },
+  );
   const canAttachPreviewFile =
     canOperateThread &&
     supportsAttachmentUploads &&

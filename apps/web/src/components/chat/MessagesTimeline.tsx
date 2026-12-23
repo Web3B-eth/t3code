@@ -715,7 +715,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
             (entry.kind === "message" &&
               entry.message.role === "assistant" &&
               entry.message.id === citationRequest.citation.messageId) ||
-            ((entry.kind === "sent-message" || entry.kind === "proposed-plan") &&
+            ((entry.kind === "sent-message" ||
+              entry.kind === "proposed-plan" ||
+              entry.kind === "html-render") &&
               entry.id === citationRequest.citation.messageId),
         )
       : undefined;

@@ -428,28 +428,39 @@ export function HtmlRenderTimelineRow({
   const ctx = use(TimelineRowCtx);
   const { onAppFullscreenChange } = ctx;
   const onFullscreenChange = (fullscreen: boolean) => onAppFullscreenChange(row.id, fullscreen);
+  // Sketches have no message id; comments on them cite their turn item instead.
+  const messageId = MessageId.make(row.id);
 
   if (ctx.renderHtmlRender) {
     return <div className="min-w-0 px-1">{ctx.renderHtmlRender(row)}</div>;
   }
   return (
     <div className="html-preview-lane min-w-0 px-1">
-      <HtmlRenderFrame
-        key={JSON.stringify([ctx.routeThreadKey, row.htmlRender.attachmentId])}
-        environmentId={ctx.activeThreadEnvironmentId}
-        htmlRender={row.htmlRender}
-        commentTarget={
-          ctx.canOperateThread && ctx.onAddHtmlComment && ctx.threadRef
-            ? {
-                threadKey: ctx.routeThreadKey,
-                appearance: ctx.resolvedTheme,
-                add: ctx.onAddHtmlComment,
-              }
-            : undefined
-        }
-        threadRef={ctx.threadRef ?? undefined}
-        onFullscreenChange={onFullscreenChange}
-      />
+      <AssistantCitationSource
+        messageId={messageId}
+        {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
+        itemKey={row.id}
+        request={ctx.citationRequest}
+        listRef={ctx.listRef}
+      >
+        <HtmlRenderFrame
+          key={JSON.stringify([ctx.routeThreadKey, row.htmlRender.attachmentId])}
+          environmentId={ctx.activeThreadEnvironmentId}
+          htmlRender={row.htmlRender}
+          commentTarget={
+            ctx.canOperateThread && ctx.onAddHtmlComment && ctx.threadRef
+              ? {
+                  threadKey: ctx.routeThreadKey,
+                  appearance: ctx.resolvedTheme,
+                  source: { ...ctx.threadRef, messageId },
+                  add: ctx.onAddHtmlComment,
+                }
+              : undefined
+          }
+          threadRef={ctx.threadRef ?? undefined}
+          onFullscreenChange={onFullscreenChange}
+        />
+      </AssistantCitationSource>
     </div>
   );
 }

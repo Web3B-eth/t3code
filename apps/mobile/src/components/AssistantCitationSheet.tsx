@@ -1,4 +1,5 @@
 import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, type AssistantCitation } from "@t3tools/contracts";
+import { assistantCitationDisplayText } from "@t3tools/shared/assistantCitations";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useState } from "react";
 import { T, useGT } from "gt-react-native";
@@ -42,6 +43,7 @@ export function AssistantCitationSheet(props: {
   const openLinkedThread = useOpenLinkedThread();
   const insets = useSafeAreaInsets();
   const citation = props.citation;
+  const text = assistantCitationDisplayText(citation);
   const [comment, setComment] = useState(citation.comment ?? "");
   const commentChanged = comment.trim() !== (citation.comment ?? "");
   const commentTooLong = commentChanged && props.canChangeComment?.(comment) === false;
@@ -73,7 +75,7 @@ export function AssistantCitationSheet(props: {
           <View className="w-1 rounded-full bg-primary" />
           <Text selectable textRole="body" className="min-w-0 flex-1 text-foreground-muted">
             {contextBefore(citation.prefix)}
-            <Text className="font-t3-medium text-foreground">{citation.text}</Text>
+            <Text className="font-t3-medium text-foreground">{text}</Text>
             {contextAfter(citation.suffix)}
           </Text>
         </View>
@@ -119,7 +121,7 @@ export function AssistantCitationSheet(props: {
           <ListActionRow
             icon="doc.on.doc"
             label={gt`Copy quote`}
-            onPress={() => copyTextWithHaptic(citation.text)}
+            onPress={() => copyTextWithHaptic(text)}
           />
           {props.onRemove ? (
             <ListActionRow
