@@ -27,7 +27,7 @@ const decodeCitation = Schema.decodeUnknownOption(AssistantCitation);
 // A sketch comment is an ordinary citation: the agent finds the spot from this end of its text, and
 // clients without the feature still show a working chip. Changing it strands sent messages.
 const SKETCH_LOCATOR =
-  / · attachment \S+ · (?:light|dark) · frame \d+×\d+ CSS px · (?:pin x=\d+ y=\d+|rectangle x=\d+ y=\d+ w=\d+ h=\d+) from top left$/;
+  /^(Sketch “.*”) · attachment \S+ · (?:light|dark) · frame \d+×\d+ CSS px · (?:pin x=\d+ y=\d+|rectangle x=\d+ y=\d+ w=\d+ h=\d+) from top left$/;
 
 export function sketchCitationText(sketch: {
   readonly title: string;
@@ -47,13 +47,19 @@ export function sketchCitationText(sketch: {
   return `Sketch “${sketch.title.replace(/\s+/g, " ")}” · attachment ${sketch.attachmentId} · ${sketch.appearance} · frame ${sketch.frame.width}×${sketch.frame.height} CSS px · ${area} from top left`;
 }
 
+/** A reply can repeat a locator, but a quote cut from that reply has text around it. */
 export function isSketchCitation(citation: AssistantCitation): boolean {
-  return SKETCH_LOCATOR.test(citation.text);
+  return (
+    citation.start === 0 &&
+    citation.prefix === "" &&
+    citation.suffix === "" &&
+    SKETCH_LOCATOR.test(citation.text)
+  );
 }
 
 /** The cited text as people read it. The agent's copy also says where in a sketch a comment points. */
 export function assistantCitationDisplayText(citation: AssistantCitation): string {
-  return citation.text.replace(SKETCH_LOCATOR, "");
+  return isSketchCitation(citation) ? citation.text.replace(SKETCH_LOCATOR, "$1") : citation.text;
 }
 
 function encodePathPart(value: string): string {

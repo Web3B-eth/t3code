@@ -3780,9 +3780,12 @@ export default function ChatView(props: ChatViewProps) {
         pendingUserInputs.length > 0
       )
         return false;
+      // Text after a table row or a closing code fence becomes part of it, so start a new paragraph.
+      const lastLine = promptRef.current.trimEnd().split("\n").at(-1) ?? "";
+      const separator = /\||^\s*(?:`{3}|~{3})/.test(lastLine) ? "\n\n" : "";
       return composer.insertTextAtEnd(
-        formatAssistantCitationForComposer(citation, citation.comment),
-        { ensureLeadingBoundary: true, focus },
+        separator + formatAssistantCitationForComposer(citation, citation.comment),
+        { ensureLeadingBoundary: separator === "", focus },
       );
     },
   );

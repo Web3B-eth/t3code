@@ -10,6 +10,7 @@ import { Button } from "../ui/button";
 import { Popover, PopoverPopup } from "../ui/popover";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Textarea } from "../ui/textarea";
+import { AssistantCitationCommentTooLong } from "./AssistantCitationCommentEditor";
 
 export interface HtmlCommentTarget {
   readonly threadKey: string;
@@ -153,6 +154,8 @@ function HtmlCommentOverlay(props: {
   } | null>(null);
   const [failed, setFailed] = useState(false);
   const mark = selection && markFromDrag(selection.start, selection.end, props.zoom);
+  const comment = props.note.trim();
+  const tooLong = comment.length > ASSISTANT_CITATION_MAX_COMMENT_LENGTH;
   const update = (event: PointerEvent<HTMLDivElement>, finished: boolean) => {
     if (event.pointerId !== selection?.pointerId) return;
     setSelection({
@@ -166,7 +169,7 @@ function HtmlCommentOverlay(props: {
     setSelection((current) => (current?.pointerId === id ? null : current));
   };
   const add = () => {
-    if (!mark || !selection || !props.note.trim()) return;
+    if (!mark || !selection || !comment || tooLong) return;
     const { title, attachmentId } = props.htmlRender;
     const text = sketchCitationText({
       title,
@@ -183,7 +186,7 @@ function HtmlCommentOverlay(props: {
       end: text.length,
       prefix: "",
       suffix: "",
-      comment: props.note.trim(),
+      comment,
     };
     const added = props.target.add(props.target.threadKey, citation, props.inline);
     if (added) props.onCancel();
@@ -272,7 +275,7 @@ function HtmlCommentOverlay(props: {
               ref={input}
               size="sm"
               rows={2}
-              maxLength={ASSISTANT_CITATION_MAX_COMMENT_LENGTH}
+              aria-invalid={tooLong || undefined}
               aria-label={gt`Add a comment`}
               placeholder={gt`Add a comment…`}
               dir="auto"
@@ -294,11 +297,12 @@ function HtmlCommentOverlay(props: {
                 className="mt-2 text-xs text-destructive"
               >{gt`The composer is busy; try again once it is ready.`}</p>
             )}
+            {tooLong && <AssistantCitationCommentTooLong />}
             <div className="mt-2 flex justify-end gap-2">
               <Button size="xs" variant="ghost" onClick={props.onCancel}>{gt`Cancel`}</Button>
               <Button
                 size="xs"
-                disabled={!props.note.trim()}
+                disabled={!comment || tooLong}
                 onClick={add}
               >{gt`Add to chat`}</Button>
             </div>

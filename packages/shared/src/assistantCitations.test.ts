@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId, MessageId, ThreadId, type AssistantCitation } from "@t3tools/contracts";
 import {
+  assistantCitationDisplayText,
   assistantCitationLabel,
   assistantCitationsToPlainText,
   collectAssistantCitations,
@@ -169,6 +170,8 @@ describe("assistant citation references", () => {
       "Sketch “Logging · frame 1×1”\nComment: Support the keyboard",
     );
     expect(assistantCitationLabel(quoted)).toBe("Sketch “Logging · frame 1×1”");
+    // Quoting a reply that repeats the locator keeps the words the user selected.
+    expect(assistantCitationDisplayText({ ...quoted, prefix: "Moved " })).toBe(text);
   });
 
   it("replaces each marker once, including adjacent and repeated citations", () => {
