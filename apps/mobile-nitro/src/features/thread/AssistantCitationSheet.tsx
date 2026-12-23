@@ -11,6 +11,7 @@ import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/base
 import type { ReviewCommentContextRecord } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
+  assistantCitationDisplayText,
   createAssistantTextSelector,
   withAssistantCitationComment,
 } from "@t3tools/shared/assistantCitations";
@@ -352,6 +353,7 @@ function AssistantCitationSheetContent(props: {
   const theme = useTheme();
   const m = useMessages();
   const { citation } = props;
+  const text = assistantCitationDisplayText(citation);
   const [comment, setComment] = useState(citation.comment ?? "");
   const commentChanged = comment.trim() !== (citation.comment ?? "");
   const commentTooLong = commentChanged && props.canChangeComment?.(comment) === false;
@@ -385,7 +387,7 @@ function AssistantCitationSheetContent(props: {
             </Text>
           ) : null}
           <Text fontSize={15} lineHeight={22} fontWeight="medium" color={theme.foreground}>
-            {citation.text}
+            {text}
           </Text>
           {citation.suffix ? (
             <Text fontSize={14} lineHeight={20} color={theme.muted}>
@@ -457,7 +459,7 @@ function AssistantCitationSheetContent(props: {
             key="copy"
             icon="doc.on.doc"
             label={m(msg("Copy quote"))}
-            onPress={() => copyText(citation.text)}
+            onPress={() => copyText(text)}
           />,
           ...(props.onRemove
             ? [

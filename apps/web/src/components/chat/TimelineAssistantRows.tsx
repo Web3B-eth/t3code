@@ -446,6 +446,8 @@ export function HtmlRenderTimelineRow({
     threadRef && action
       ? (text: string) => action(htmlRenderCitation(threadRef, row.id, text))
       : undefined;
+  // Sketches have no message id; comments on them cite their turn item instead.
+  const messageId = MessageId.make(row.id);
 
   if (ctx.renderHtmlRender) {
     return <div className="min-w-0 px-1">{ctx.renderHtmlRender(row)}</div>;
@@ -453,7 +455,7 @@ export function HtmlRenderTimelineRow({
   return (
     <div className="html-preview-lane relative min-w-0 px-1">
       <AssistantCitationSource
-        messageId={MessageId.make(row.id)}
+        messageId={messageId}
         itemKey={row.id}
         {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
         request={ctx.citationRequest}
@@ -471,6 +473,7 @@ export function HtmlRenderTimelineRow({
               ? {
                   threadKey: ctx.routeThreadKey,
                   appearance: ctx.resolvedTheme,
+                  source: { ...ctx.threadRef, messageId },
                   add: ctx.onAddHtmlComment,
                 }
               : undefined
