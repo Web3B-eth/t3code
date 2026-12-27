@@ -371,7 +371,7 @@ export function mapCodexModelCapabilities(model: CodexSchema.V2Model): ModelCapa
   });
 }
 
-function toCodexProviderModel(model: CodexSchema.V2ModelListResponse__Model): ServerProviderModel {
+function toCodexProviderModel(model: CodexSchema.V2Model): ServerProviderModel {
   return {
     slug: model.model,
     name: model.displayName,
@@ -575,7 +575,7 @@ function parseCodexSkillsListResponse(
 const requestAllCodexModels = Effect.fn("requestAllCodexModels")(function* (
   client: CodexClient.CodexAppServerClient["Service"],
 ) {
-  const models: CodexSchema.V2ModelListResponse__Model[] = [];
+  const models: CodexSchema.V2Model[] = [];
   let cursor: string | null | undefined = undefined;
 
   do {
@@ -834,7 +834,7 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
   readonly skipNativeUsage?: boolean;
   readonly startupWorkScope: Scope.Scope;
 }) {
-  const { client, initialize, spawnedAtMs } = yield* openCodexProbe(input);
+  const { client, initialize, listSkills, spawnedAtMs } = yield* openCodexProbe(input);
 
   const versionMatch = initialize.userAgent.match(/\/([^\s]+)/);
   const version = versionMatch ? versionMatch[1] : undefined;
@@ -853,7 +853,7 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
   const deadlineMs = spawnedAtMs + input.probeTimeoutMs - CODEX_DISCOVERY_MARGIN_MS;
   const discovery = yield* Effect.all(
     [
-      withCodexDiscoveryDeadline(opened.listSkills(input.cwd), deadlineMs),
+      withCodexDiscoveryDeadline(listSkills(input.cwd), deadlineMs),
       accountResponse.account?.type === "chatgpt"
         ? requestCodexChatGptModels({
             client,

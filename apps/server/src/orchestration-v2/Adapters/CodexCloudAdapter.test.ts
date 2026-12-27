@@ -1,10 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  type ChatImageAttachment,
-  type CodexCloudSettings,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
+import type { ChatImageAttachment } from "@t3tools/contracts/chatAttachment";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { CodexCloudSettings } from "@t3tools/contracts/settings";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { buildServerProvider } from "@t3tools/provider-core/server/snapshotProbe";
 import { assert, describe, expect, it } from "@effect/vitest";

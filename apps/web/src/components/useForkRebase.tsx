@@ -1,6 +1,6 @@
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { isForkVersion } from "@t3tools/shared/forkBuild";
 import { useGT, useMessages } from "gt-react";
 

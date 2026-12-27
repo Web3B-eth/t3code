@@ -1,7 +1,7 @@
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
 import { parseGitRemoteRepository } from "@t3tools/shared/git";
 import * as Effect from "effect/Effect";
-import { ChildProcess } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
 
 const git = Effect.fn("CodexCloudPrompt.git")(function* (cwd: string, args: string[]) {
   const result = yield* spawnAndCollect("git", ChildProcess.make("git", args, { cwd }), {

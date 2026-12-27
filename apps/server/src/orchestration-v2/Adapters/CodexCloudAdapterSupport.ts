@@ -1,4 +1,5 @@
-import type { CodexCloudSettings, OrchestrationV2ProviderCapabilities } from "@t3tools/contracts";
+import type { OrchestrationV2ProviderCapabilities } from "@t3tools/contracts/orchestrationV2";
+import type { CodexCloudSettings } from "@t3tools/contracts/settings";
 import type { ProviderAdapter } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
 import { codexCloudEnvironment } from "../../provider/CodexCloudProvider.ts";

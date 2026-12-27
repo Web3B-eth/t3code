@@ -1,4 +1,7 @@
-import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, type AssistantCitation } from "@t3tools/contracts";
+import {
+  ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
+  type AssistantCitation,
+} from "@t3tools/contracts/assistantCitations";
 import { sketchCitationText } from "@t3tools/shared/assistantCitations";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import { useGT } from "gt-react";

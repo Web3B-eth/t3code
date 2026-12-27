@@ -1,9 +1,7 @@
-import {
-  type CodexCloudSettings,
-  ProviderDriverKind,
-  type ModelSelection,
-  type ServerProviderModel,
-} from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
+import type { CodexCloudSettings } from "@t3tools/contracts/settings";
 import type { ProviderCatalog } from "@t3tools/provider-core/server/ModelCatalog";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import {
@@ -22,7 +20,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
-import { ChildProcess } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
 
 import { openCodexProbe, requestCodexChatGptModels } from "./CodexProvider.ts";
 

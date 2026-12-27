@@ -1,10 +1,8 @@
-import {
-  NonNegativeInt,
-  PlanId,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2TurnItem,
-  type ProviderTurnId,
-} from "@t3tools/contracts";
+import { NonNegativeInt, PlanId, type ProviderTurnId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import type * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";

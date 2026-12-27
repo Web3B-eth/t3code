@@ -8455,11 +8455,7 @@
   "02c178c40c5b10cf": "Zmień bazę forka",
   "cbed2563382aee61": "Nie udało się otworzyć szkicu zmiany bazy",
   "2f459f4a432a1392": "Połącz dokładnie jeden fork w systemie Linux z dostępem agenta do projektu T3 Code.",
-  "676eb316d848fe0d": [
-    "Otwórz szkic na ",
-    ["machine"],
-    ", aby zmienić bazę forka na wersję stabilną i zaktualizować oba komputery, gdy będą bezczynne."
-  ],
+  "676eb316d848fe0d": ["Otwórz szkic na ", ["machine"], ", aby zmienić bazę forka na wersję stabilną i zaktualizować oba komputery, gdy będą bezczynne."],
   "18040c4f55f3b533": "Wersja",
   "fd1d2853467e6195": "Kopiuj wersję",
   "c1700d02d01e7577": "Szukaj w rejestrze ACP",
