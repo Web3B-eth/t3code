@@ -16,7 +16,7 @@ import * as McpInvocationContext from "./McpInvocationContext.ts";
  * Thread management as an agent sees it: a temporary thread exists only for the agents of its own
  * family. For everyone else, an outside or linked client included, its id finds nothing.
  */
-export const make = Effect.gen(function* () {
+const make = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
 
   const canSee = Effect.fn("temporaryThreadVisibility.canSee")(function* (
