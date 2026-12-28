@@ -28,6 +28,7 @@ const state = vi.hoisted(() => ({
     projectId: ProjectId;
     title: string;
     worktreePath: string | null;
+    temporary?: boolean;
     lineage: {
       parentThreadId: ThreadId | null;
       relationshipToParent: "fork" | "subagent" | null;
@@ -554,6 +555,71 @@ describe("thread action permissions", () => {
 
     state.familyLookupFails = true;
     await expectWorktreeDelete("kept");
+  });
+
+  it("settling a temporary thread asks first, then deletes it like a delete does", async () => {
+    seedWorktreeThread([{ id: ThreadId.make("side-chat"), relationship: "fork", sideChat: true }]);
+    state.threads[0]!.worktreePath = null;
+    state.threads[1]!.worktreePath = null;
+    for (const thread of state.threads) thread.temporary = true;
+    seedThreadPanelState(target);
+    state.confirm.mockResolvedValue(false);
+    const declined = await useThreadActions().settleThread(target);
+    expect(
+      declined._tag === "Failure" &&
+        Cause.hasInterruptsOnly(declined.cause as Cause.Cause<unknown>),
+    ).toBe(true);
+    expect(state.confirm).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining('Settle and delete "Thread"?'),
+      { variant: "destructive" },
+    );
+    expect(state.requests).toEqual([]);
+    expect(threadPanelStatePresence(target)).toEqual(panelStateKept);
+
+    state.confirm.mockClear().mockResolvedValue(true);
+    expect((await useThreadActions().settleThread(target))._tag).toBe("Success");
+    expect(state.confirm).toHaveBeenCalledOnce();
+    expect(state.requests.map(({ action }) => action)).toEqual(["settle"]);
+    expect(threadPanelStatePresence(target)).toEqual(panelStateCleared);
+    expect(state.localEffects).toContain("clear-draft:thread");
+  });
+
+  it("asks once for several temporary threads, and never for one that is kept", async () => {
+    seedWorktreeThread([
+      { id: ThreadId.make("fork"), relationship: "fork" },
+      { id: ThreadId.make("side-chat"), relationship: "fork", sideChat: true },
+    ]);
+    const refs = state.threads.map(({ id }) => scopeThreadRef(secondary, id));
+    const actions = useThreadActions();
+    expect(actions.confirmTemporarySettle(refs)).toBeNull();
+    for (const thread of state.threads) thread.temporary = true;
+    // Settling a side chat alone keeps it.
+    expect(actions.confirmTemporarySettle(refs.slice(2))).toBeNull();
+    expect(await actions.confirmTemporarySettle(refs)).toBe(true);
+    expect(state.confirm).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining("Settle and delete 2 temporary threads?"),
+      { variant: "destructive" },
+    );
+  });
+
+  it("keeps the worktree of a temporary thread that another client kept while it settled", async () => {
+    state.serverConfig.shellThreadFamilies = true;
+    seedWorktreeThread();
+    state.threads[0]!.temporary = true;
+    state.worktreeThreadIds = [target.threadId];
+    expect((await useThreadActions().settleThread(target))._tag).toBe("Success");
+    expect(state.requests.map(({ action }) => action)).toEqual(["settle"]);
+    // Once the server no longer lists the thread, its worktree can go.
+    state.requests = [];
+    state.afterRequest = (action) => {
+      if (action === "settle") state.worktreeThreadIds = [];
+    };
+    expect((await useThreadActions().settleThread(target))._tag).toBe("Success");
+    expect(state.requests.map(({ action }) => action)).toEqual([
+      "settle",
+      "removeWorktree",
+      "refreshStatus",
+    ]);
   });
 
   it("keeps the worktree when a regular fork child shares it", async () => {

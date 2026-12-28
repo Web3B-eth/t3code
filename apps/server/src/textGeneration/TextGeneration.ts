@@ -82,7 +82,28 @@ export const make = Effect.gen(function* () {
       service: ProviderTextGeneration,
       modelSelection: ModelSelection,
     ) => Effect.Effect<A, TextGenerationError>,
+    isolatedStorageDir?: string,
   ) {
+    if (isolatedStorageDir !== undefined) {
+      // No text generator and no fallback: either would keep a copy the thread's deletion leaves.
+      const instance = yield* registry.getInstance(selection.instanceId);
+      const supported =
+        instance !== undefined &&
+        (yield* instance.orchestrationAdapter.getCapabilities().pipe(
+          Effect.map(({ sessions }) => sessions.temporaryThreads !== undefined),
+          Effect.orElseSucceed(() => false),
+        ));
+      if (!supported) {
+        return yield* new TextGenerationError({
+          operation,
+          detail: "This provider cannot write text for a temporary thread.",
+        });
+      }
+      return yield* installationGate.execute(
+        selection.instanceId,
+        invoke(instance.textGeneration, selection),
+      );
+    }
     const textGenerator = yield* textGenerators.runner(selection.instanceId);
     const rejectedId = selection.instanceId;
     if (textGenerator !== undefined && operation !== "generateReviewGuide") {
@@ -209,6 +230,7 @@ export const make = Effect.gen(function* () {
           Deferred.succeed(admitted, undefined).pipe(
             Effect.andThen(service.generateBranchName({ ...input, modelSelection })),
           ),
+        input.isolatedStorageDir,
       ).pipe(Effect.raceFirst(admissionTimeout));
     }),
     generateReviewGuide: Effect.fn("TextGeneration.generateReviewGuide")(function (input) {
@@ -251,6 +273,7 @@ export const make = Effect.gen(function* () {
               modelSelection,
             });
           }),
+        input.isolatedStorageDir,
       );
     }),
   });

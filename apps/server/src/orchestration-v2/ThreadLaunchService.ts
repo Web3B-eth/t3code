@@ -79,6 +79,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
+import * as TemporaryThreadStorage from "./TemporaryThreadStorage.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
@@ -132,6 +133,7 @@ export interface ThreadLaunchInput {
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
   readonly toolOverrides?: ThreadToolOverrides;
+  readonly temporary?: boolean;
   /** The group a new thread starts in. */
   readonly group?: ThreadGroup;
   readonly workspaceStrategy: ThreadLaunchWorkspaceStrategy;
@@ -367,6 +369,7 @@ const make = Effect.gen(function* () {
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const textGeneration = yield* TextGeneration.TextGeneration;
+  const temporaryStorage = yield* TemporaryThreadStorage.TemporaryThreadStorage;
   const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
   const ids = yield* IdAllocator.IdAllocatorV2;
   const threads = yield* ThreadManagement.ThreadManagementService;
@@ -780,6 +783,7 @@ const make = Effect.gen(function* () {
                   yield* providerRegistry.getProviders,
                   input.projectId,
                 );
+          const { thread } = yield* threads.getThreadRecords(threadId, []);
           return yield* textGeneration.generateBranchName({
             naming: {
               mode: settings.branchNamingMode,
@@ -790,7 +794,8 @@ const make = Effect.gen(function* () {
             message: message.text,
             attachments: message.attachments,
             ...(message.context ? { context: message.context } : {}),
-            modelSelection,
+            modelSelection: TemporaryThreadStorage.textModelFor(thread, modelSelection),
+            isolatedStorageDir: yield* temporaryStorage.directoryFor(thread),
             projectId: input.projectId,
             responseTimeout: BRANCH_NAME_TIMEOUT,
           });
@@ -1752,6 +1757,7 @@ const make = Effect.gen(function* () {
                 : { reviewPullRequest: input.reviewPullRequest }),
               ...(input.toolOverrides === undefined ? {} : { toolOverrides: input.toolOverrides }),
               ...(input.group === undefined ? {} : { group: input.group }),
+              ...(input.temporary === undefined ? {} : { temporary: input.temporary }),
               ...(input.importedNativeThread === undefined
                 ? {}
                 : { importedNativeThread: input.importedNativeThread }),

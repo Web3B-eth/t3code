@@ -194,6 +194,8 @@ interface StartThreadBootstrap {
     readonly createdAt: string;
     /** The group the new thread starts in. */
     readonly group?: ThreadGroup;
+    /** Absent leaves it to the provider's default. */
+    readonly temporary?: boolean;
   };
   /**
    * Avoids a round trip to fetch thread metadata when preparing a worktree for a loaded thread.
@@ -714,6 +716,21 @@ export const setThreadAutoSettle = Effect.fn("EnvironmentCommands.setThreadAutoS
   });
 });
 
+export interface SetThreadTemporaryInput extends ThreadCommandInput {
+  /** False keeps a temporary thread, so settling it no longer deletes it. */
+  readonly enabled: boolean;
+}
+export const setThreadTemporary = Effect.fn("EnvironmentCommands.setThreadTemporary")(function* (
+  input: SetThreadTemporaryInput,
+) {
+  return yield* dispatch({
+    type: "thread.temporary.set",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    enabled: input.enabled,
+  });
+});
+
 export const reorderPinnedThread = Effect.fn("EnvironmentCommands.reorderPinnedThread")(function* (
   input: ReorderPinnedThreadInput,
 ) {
@@ -960,6 +977,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       interactionMode: input.interactionMode,
       workspaceStrategy,
       ...(bootstrap?.group === undefined ? {} : { group: bootstrap.group }),
+      ...(bootstrap?.temporary === undefined ? {} : { temporary: bootstrap.temporary }),
       initialMessage: {
         messageId: input.message.messageId,
         text: input.message.text,

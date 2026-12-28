@@ -104,6 +104,25 @@ On web and desktop, set **Settings → General → Project order** to **Manual**
 
 Customize presets in **Settings → Threads → Snooze options** (durations like `3 hours` or times like `9:00 PM tomorrow`), or pick **Snooze → Custom…** for an exact date/time or duration. **Snooze → Indefinitely** keeps a thread snoozed until you wake it (it still wakes early on approvals, questions, errors, or new messages). Choose **Wake thread** to bring a thread back early.
 
+## Temporary threads
+
+Settling a temporary thread deletes it, instead of moving it to **Settled**. Use one when the conversation should not stay on the server's disk. It needs [OpenCode 2 started by T3 Code](./providers-opencode.md#temporary-threads).
+
+- **Start** (web/desktop): Click **Temporary** beside the permission mode of a new thread. To start every OpenCode thread this way, turn on **Settings → Providers → OpenCode → Start threads as temporary**. Threads that an agent or a scheduled task starts do not follow that setting.
+- **Settle**: Web and desktop ask before they delete the thread. [Automatic settlement](#settlement-rules-and-hooks) and the mobile apps do not ask. To keep a thread from settling by itself, set **Auto-settle behavior → Never**.
+- **Keep**: Choose **Keep thread** in the thread's header or menu. It then settles like any other thread. **Make temporary again** reverses this, unless the thread has moved to another provider since.
+- **Forks, side chats, and subagents** are temporary too. Side chats and subagents go when their parent thread is deleted. A fork is a thread of its own, and still shows the messages it took from a thread that is gone.
+- Search and other agents cannot find a temporary thread. Its own subagents and side chats can. T3 Code writes its title and branch name with the thread's own provider, and the app keeps no offline copy of it.
+
+Deleting removes the conversation, its files in T3 Code's data folder, and everything OpenCode stored for it. It does not remove:
+
+- Your model provider's own records, and anything the agent did outside the conversation: files it wrote, commits, pull requests, and messages to other threads.
+- The thread's worktree, if it has uncommitted changes. Other worktrees follow your usual cleanup settings.
+- Copies of changed files that Git holds for the thread's checkpoints, until Git cleans up unused data.
+- Copies in backups of the disk.
+
+While the thread exists, any program that runs under your user account can read it.
+
 ## Link a pull request
 
 The server automatically links open PRs matching an unsettled thread's branch. On web/desktop, right-click any PR link in a thread and choose **Link to thread** or **Unlink from thread** to override it.

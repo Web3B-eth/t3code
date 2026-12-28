@@ -103,6 +103,7 @@ import {
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { pullRequestWatchWillWake } from "./pullRequestWatch.ts";
+import * as TemporaryThreadStorage from "./TemporaryThreadStorage.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 
@@ -562,6 +563,7 @@ export const layerWithOptions = (
     ProviderSessionManagerV2,
     Effect.gen(function* () {
       const registry = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
+      const temporaryStorage = yield* TemporaryThreadStorage.TemporaryThreadStorage;
       const fileSystem = yield* FileSystem.FileSystem;
       const prepareTextCache = yield* DocumentText.makeAttachmentTextPreparer();
       const mcpSessionRegistry = yield* McpSessionRegistry.McpSessionRegistry;
@@ -4087,6 +4089,27 @@ export const layerWithOptions = (
 
               const adapter = yield* lookupAdapter(target);
               yield* checkDriver(target, adapter.driver);
+              const isolatedStorageDir = yield* Effect.gen(function* () {
+                const thread = yield* projectionStore.findThread(input.threadId);
+                if (thread?.temporary === undefined) return undefined;
+                const { sessions } = yield* adapter.getCapabilities();
+                if (sessions.temporaryThreads !== undefined) {
+                  return yield* temporaryStorage.directoryFor(thread);
+                }
+                if (!thread.temporary) return undefined;
+                return yield* new TemporaryThreadStorage.TemporaryThreadStorageError({
+                  operation: "locate",
+                });
+              }).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new ProviderSessionOpenError({
+                      instanceId: target.instanceId,
+                      providerSessionId: target.providerSessionId,
+                      cause,
+                    }),
+                ),
+              );
               const prepared = yield* prepareMcpSession(
                 input.threadId,
                 input.modelSelection.instanceId,
@@ -4136,6 +4159,7 @@ export const layerWithOptions = (
                       input.initialTurnAllowsPromptSuggestions === true,
                     promptSuggestions: promptSuggestionsEnabled,
                     backgroundCompaction: backgroundCompactionEnabled,
+                    ...(isolatedStorageDir === undefined ? {} : { isolatedStorageDir }),
                     ...(input.resumeFromSession === undefined
                       ? {}
                       : { resumeFromSession: input.resumeFromSession }),

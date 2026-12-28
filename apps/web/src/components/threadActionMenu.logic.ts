@@ -16,6 +16,8 @@ export type ThreadActionMenuId =
   | "unpin"
   | "settle"
   | "unsettle"
+  | "keep"
+  | "make-temporary"
   | "auto-settle"
   | "auto-settle:enabled"
   | "auto-settle:disabled"
@@ -38,6 +40,34 @@ export type ThreadActionMenuId =
   | "copy-thread-id"
   | "archive"
   | "delete";
+
+/**
+ * Whether a thread that started temporary still is. Null where there is nothing to choose: an
+ * ordinary thread, or a side chat or subagent, which goes when its parent does.
+ */
+export function threadTemporaryChoice(thread: {
+  readonly temporary: boolean | null;
+  readonly lineage: {
+    readonly sideChat?: boolean | undefined;
+    readonly relationshipToParent: string | null;
+  };
+}): boolean | null {
+  return thread.lineage.sideChat === true || thread.lineage.relationshipToParent === "subagent"
+    ? null
+    : thread.temporary;
+}
+
+function temporaryMenuItems(
+  temporary: boolean | null | undefined,
+  resolve: MessageResolver,
+): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
+  if (temporary == null) return [];
+  return [
+    temporary
+      ? { id: "keep", label: resolve(msg("Keep thread")), icon: "archive" }
+      : { id: "make-temporary", label: resolve(msg("Make temporary again")), icon: "timer" },
+  ];
+}
 
 /** `group` opens the dialog. `group:<id>` joins that group. `groups` is the submenu itself. */
 export type GroupMenuId = "groups" | "group" | `group:${string}` | "ungroup";
@@ -119,6 +149,8 @@ export interface ThreadActionMenuState {
   readonly branch: string | null;
   readonly isPinned: boolean;
   readonly isSettled: boolean;
+  /** From threadTemporaryChoice. */
+  readonly temporary?: boolean | null;
   readonly autoSettleEnabled: boolean;
   readonly isSnoozed: boolean;
   readonly canSnoozeNow: boolean;
@@ -414,6 +446,7 @@ export function buildSidebarThreadMenuItems(
               },
         ]
       : []),
+    ...temporaryMenuItems(state.temporary, resolve).map(({ icon: _icon, ...item }) => item),
     ...(state.hasCompletedRun && !state.isRunning
       ? [{ id: "mark-unread" as const, label: resolve(msg("Mark unread")) }]
       : []),
@@ -589,6 +622,7 @@ export function buildThreadActionMenuItems(
             : { id: "settle" as const, label: resolve(msg("Settle thread")), icon: "circle-check" },
         ]
       : []),
+    ...temporaryMenuItems(state.temporary, resolve),
     ...(state.supports.snooze
       ? [
           state.isSnoozed

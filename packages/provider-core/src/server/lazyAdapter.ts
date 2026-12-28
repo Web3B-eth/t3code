@@ -59,6 +59,7 @@ export interface LazyProviderAdapterOptions<Module, E, R> {
     input: ProviderSelectionTransitionInput,
   ) => Effect.Effect<ProviderSelectionTransitionPlan, ProviderAdapterError>;
   readonly hasNeedsOwnTurn?: boolean;
+  readonly retireIsolatedStorage?: NonNullable<ProviderAdapter["Service"]["retireIsolatedStorage"]>;
   readonly loadModule: () => Promise<Module>;
   readonly create: (
     module: Module,
@@ -146,6 +147,9 @@ export const makeLazyProviderAdapter = Effect.fn("ProviderAdapter.makeLazy")(fun
             loaded?.needsOwnTurn ? loaded.needsOwnTurn(input) : Effect.succeed(false),
         }
       : {}),
+    ...(options.retireIsolatedStorage && {
+      retireIsolatedStorage: options.retireIsolatedStorage,
+    }),
     openSession: Effect.fn("ProviderAdapter.lazyOpenSession")(function* (input) {
       const adapter = yield* Cache.get(cache, "adapter").pipe(
         Effect.mapError(

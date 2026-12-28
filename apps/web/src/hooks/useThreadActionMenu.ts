@@ -28,6 +28,7 @@ import {
   canMarkLatestRunUnread,
   isThreadTriageAction,
   threadActionRequiresOperate,
+  threadTemporaryChoice,
   type ThreadActionMenuId,
   type ThreadActionMenuState,
 } from "../components/threadActionMenu.logic";
@@ -100,6 +101,7 @@ export function useThreadActionMenu(input: {
     pinThread,
     confirmAndUnpinThread,
     setThreadAutoSettle,
+    setThreadTemporary,
     archiveThread,
     deleteThread,
     markThreadUnread,
@@ -161,6 +163,7 @@ export function useThreadActionMenu(input: {
         branch: thread.branch ?? null,
         isPinned: thread.pinnedAt != null,
         isSettled: supports.settlement && thread.settledOverride === "settled",
+        temporary: threadTemporaryChoice(thread),
         autoSettleEnabled: thread.autoSettleDisabledAt == null,
         isSnoozed: supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
         canSnoozeNow: canSnooze(thread, { now: now.toISOString() }),
@@ -306,6 +309,16 @@ export function useThreadActionMenu(input: {
           );
           return;
         }
+        case "keep":
+          await reportFailure(m(msg("Failed to keep thread")), () =>
+            setThreadTemporary(threadRef, false),
+          );
+          return;
+        case "make-temporary":
+          await reportFailure(m(msg("Failed to make thread temporary")), () =>
+            setThreadTemporary(threadRef, true),
+          );
+          return;
         case "auto-settle:enabled":
         case "auto-settle:disabled":
           await reportFailure(m(msg("Failed to update auto-settle")), () =>
