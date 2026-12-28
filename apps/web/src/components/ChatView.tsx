@@ -30,6 +30,7 @@ import {
 import { usePullRequestDraftThread } from "./chat/usePullRequestDraftThread";
 import { usePullRequestLinking } from "../hooks/usePullRequestLinking";
 import { environmentFileUploadLimit } from "./chat/composerAttachmentFiles";
+import { TemporaryContinuationDialog } from "./chat/TemporaryContinuationDialog";
 import { useComposerSelection } from "./chat/useComposerSelection";
 import { useComposerFocus } from "./chat/useComposerFocus";
 import { useProjectCloneBanner } from "./chat/useProjectCloneBanner";
@@ -3611,6 +3612,12 @@ export default function ChatView(props: ChatViewProps) {
       toastManager.add({ type: "info", title: messages(FORK_UNAVAILABLE) });
     else if (consumeCommand()) await onForkFromRunStable(target);
   });
+  const [handoff, setHandoff] = useState<{
+    key: string;
+    selection: ModelSelection;
+    stay: () => void;
+  } | null>(null);
+  if (handoff && handoff.key !== routeThreadKey) setHandoff(null);
   const onForkLatest = forkTarget ? forkLatest : undefined;
   const onCompactContext = () => {
     if (compactDisabled) return;
@@ -3625,6 +3632,8 @@ export default function ChatView(props: ChatViewProps) {
     onStartFromOriginChange,
     openProviderSetupStable,
   } = useComposerSelection({
+    offerTemporaryContinuation: (selection, stay) =>
+      setHandoff({ key: routeThreadKey, selection, stay }),
     environmentId,
     composerDraftTarget,
     draftThread,
@@ -4234,6 +4243,31 @@ export default function ChatView(props: ChatViewProps) {
       ref={setWorkspaceLayoutElement}
       className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background"
     >
+      {handoff && handoff.key === routeThreadKey ? (
+        <TemporaryContinuationDialog
+          model={handoff.selection.model}
+          grouped={serverConfig?.settings.threadGroupsEnabled === true}
+          canContinue={Boolean(
+            forkTarget &&
+            forkTarget.sourceThreadId === activeThread.id &&
+            latestRunSettled &&
+            !embedded,
+          )}
+          canCreateWorktree={Boolean(workspacePath && activeThreadBranch && canWriteSourceControl)}
+          close={() => setHandoff(null)}
+          stay={handoff.stay}
+          start={(separate) => {
+            if (forkTarget && forkTarget.sourceThreadId === activeThread.id)
+              void onForkFromRunStable({
+                ...forkTarget,
+                continuation: {
+                  modelSelection: handoff.selection,
+                  ...(separate && workspacePath ? { cwd: workspacePath } : {}),
+                },
+              });
+          }}
+        />
+      ) : null}
       {embedded ? null : (
         <DeviceSetupDialogHost threadKey={activeThreadKey} threadRef={activeThreadRef} />
       )}

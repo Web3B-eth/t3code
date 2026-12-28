@@ -281,6 +281,10 @@ export interface RevertThreadCheckpointInput extends ThreadCommandInput {
 export type StopThreadSessionInput = ThreadCommandInput;
 
 export interface ForkThreadFromRunInput extends CommandMetadata {
+  readonly temporaryContinuation?: {
+    readonly modelSelection: ModelSelection;
+    readonly worktree?: { readonly path: string; readonly refName: string };
+  };
   readonly sourceThreadId: ThreadId;
   readonly targetThreadId: ThreadId;
   readonly runId: RunId;
@@ -1270,6 +1274,7 @@ export const forkThreadFromRun = Effect.fn("EnvironmentCommands.forkThreadFromRu
     sourceThreadId: input.sourceThreadId,
     targetThreadId: input.targetThreadId,
     sourcePoint: { type: "run", runId: input.runId },
+    ...(input.temporaryContinuation ? { temporaryContinuation: input.temporaryContinuation } : {}),
     ...(input.title === undefined ? {} : { title: input.title }),
   });
 });

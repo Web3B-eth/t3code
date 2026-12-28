@@ -7659,7 +7659,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const madeGroup =
       groupsFork && sourceGroup === undefined ? newGroupFor(sourceProjection.thread) : undefined;
     const group = groupsFork ? (sourceGroup ?? madeGroup) : undefined;
-    const { targetThread, transfer } = yield* threadForkService
+    const continuation = command.temporaryContinuation;
+    if (continuation) {
+      if (
+        sourceDeleted ||
+        command.sideChat ||
+        command.createdBy !== "user" ||
+        sourceProjection.thread.temporary !== undefined ||
+        sourceProjection.thread.lineage.sideChat ||
+        sourceRun?.providerInstanceId === continuation.modelSelection.instanceId
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause:
+            "Start a temporary continuation from an ordinary conversation on another provider.",
+        });
+      }
+      yield* providerAdapters.get(continuation.modelSelection.instanceId).pipe(
+        Effect.flatMap((adapter) =>
+          adapter.getCapabilities().pipe(
+            Effect.filterOrFail(
+              ({ sessions }) => sessions.temporaryThreads !== undefined,
+              () => temporaryUnsupported(adapter),
+            ),
+          ),
+        ),
+        mapDispatchError(command),
+      );
+    }
+    const { targetThread: fork, transfer } = yield* threadForkService
       .plan({
         sourceProjection,
         sourceRun,
@@ -7683,6 +7712,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       })
       .pipe(mapDispatchError(command));
 
+    // The transfer still points to the planning run. Each continuation owns a fresh
+    // storage family, even if several are made from the same planning conversation.
+    const targetThread = continuation
+      ? {
+          ...fork,
+          temporary: true,
+          providerInstanceId: continuation.modelSelection.instanceId,
+          modelSelection: continuation.modelSelection,
+          lineage: { ...fork.lineage, rootThreadId: command.targetThreadId },
+          ...(continuation.worktree
+            ? { branch: continuation.worktree.refName, worktreePath: continuation.worktree.path }
+            : {}),
+        }
+      : fork;
     yield* emitEvent({
       type: "thread.created",
       threadId: command.targetThreadId,
@@ -7752,6 +7795,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
 
+    if (
+      sourceProjection.thread.temporary !== undefined &&
+      sourceProjection.thread.lineage.rootThreadId !== targetProjection.thread.lineage.rootThreadId
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "A temporary conversation cannot send its context back to an ordinary thread.",
+      });
+    }
     if (
       sourceProjection.thread.lineage.relationshipToParent !== "fork" ||
       sourceProjection.thread.lineage.parentThreadId !== command.targetThreadId
