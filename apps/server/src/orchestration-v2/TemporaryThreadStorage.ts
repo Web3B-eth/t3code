@@ -51,8 +51,14 @@ export class TemporaryThreadStorage extends Context.Reference<{
   readonly directoryFor: (
     thread: StoredThread,
   ) => Effect.Effect<string | undefined, TemporaryThreadStorageError>;
-  /** Before a deleted thread's purge: ends its provider process and removes an unshared folder. */
-  readonly release: (threadId: ThreadId) => Effect.Effect<void, TemporaryThreadStorageError>;
+  /**
+   * Before a deleted thread's purge: ends its provider process and removes an unshared folder.
+   * The caller closes the folder's sessions first, or they would report the ended process as lost.
+   */
+  readonly release: (
+    threadId: ThreadId,
+    closeSessions: (directory: string) => Effect.Effect<void, Error>,
+  ) => Effect.Effect<void, TemporaryThreadStorageError>;
   /** After the purge: clears the deleted text from the write-ahead log too. */
   readonly finish: (threadId: ThreadId) => Effect.Effect<void, TemporaryThreadStorageError>;
 }>("t3/orchestration-v2/TemporaryThreadStorage", {
@@ -132,13 +138,18 @@ export const make = Effect.gen(function* () {
     return path.join(root, yield* folderName(thread.lineage.rootThreadId));
   }, failAs("locate"));
 
-  const release = Effect.fn("TemporaryThreadStorage.release")(function* (threadId: ThreadId) {
+  const release = Effect.fn("TemporaryThreadStorage.release")(function* (
+    threadId: ThreadId,
+    closeSessions: (directory: string) => Effect.Effect<void, Error>,
+  ) {
     const thread = yield* projectionStore.findThread(threadId);
     if (thread === null || thread.temporary === undefined || thread.deletedAt === null) return;
     yield* secureDelete(true);
     const { rootThreadId } = thread.lineage;
     if ((yield* liveRoots).some((row) => row.root_thread_id === rootThreadId)) return;
-    yield* discard(yield* folderName(rootThreadId));
+    const name = yield* folderName(rootThreadId);
+    yield* closeSessions(path.join(root, name));
+    yield* discard(name);
   }, failAs("release"));
 
   const finish = Effect.fn("TemporaryThreadStorage.finish")(function* (threadId: ThreadId) {

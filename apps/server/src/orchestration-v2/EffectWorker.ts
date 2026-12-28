@@ -739,7 +739,7 @@ export const layerExecutor: Layer.Layer<
             );
           }
           case "thread-content.purge":
-            return temporaryStorage.release(effect.threadId).pipe(
+            return temporaryStorage.release(effect.threadId, providerSessions.closeIsolated).pipe(
               Effect.andThen(projectionMaintenance.purgeDeletedThread(effect.threadId)),
               Effect.andThen(temporaryStorage.finish(effect.threadId)),
               Effect.mapError(

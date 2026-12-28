@@ -327,6 +327,10 @@ export interface ProviderSessionManagerV2Shape {
   readonly closeInstance: (
     instanceId: ProviderInstanceId,
   ) => Effect.Effect<void, ProviderSessionManagerV2Error>;
+  /** Ends the sessions that keep their data in this folder, before it is removed. */
+  readonly closeIsolated: (
+    isolatedStorageDir: string,
+  ) => Effect.Effect<void, ProviderSessionManagerV2Error>;
   readonly release: (input: {
     readonly providerSessionId: ProviderSessionId;
     readonly reason: ProviderSessionReleaseReason;
@@ -399,6 +403,7 @@ export class ProviderSessionManagerV2 extends Context.Service<
 
 interface LiveSessionEntry {
   readonly openedCwd: string | null;
+  readonly isolatedStorageDir: string | undefined;
   readonly attachedThreadIds: ReadonlySet<ThreadId>;
   readonly lastDetachedThreadId?: ThreadId;
   readonly loadedProviderThreadKeyByThread: ReadonlyMap<ThreadId, string>;
@@ -4227,6 +4232,7 @@ export const layerWithOptions = (
                   .supportsMultipleProviderThreadsPerSession;
               const entry: LiveSessionEntry = {
                 openedCwd: cwd,
+                isolatedStorageDir,
                 attachedThreadIds: new Set([input.threadId]),
                 loadedProviderThreadKeyByThread: new Map(),
                 mcpCredentialIdByThread:
@@ -4349,6 +4355,23 @@ export const layerWithOptions = (
                 }),
             ),
           ),
+        closeIsolated: Effect.fn("ProviderSessionManager.closeIsolated")(
+          function* (isolatedStorageDir) {
+            for (const entry of (yield* Ref.get(sessions)).values()) {
+              if (entry.isolatedStorageDir !== isolatedStorageDir) continue;
+              const { providerSessionId } = entry.runtime;
+              yield* releaseEntry({
+                providerSessionId,
+                reason: "manual_shutdown",
+                detail: "Thread deleted.",
+              }).pipe(
+                Effect.mapError(
+                  (cause) => new ProviderSessionCloseError({ providerSessionId, cause }),
+                ),
+              );
+            }
+          },
+        ),
         closeInstance: Effect.fn("ProviderSessionManager.closeInstance")(
           function* (instanceId) {
             const active = [...(yield* Ref.get(sessions)).values()].filter(

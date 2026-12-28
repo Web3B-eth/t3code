@@ -328,18 +328,21 @@ it.effect("the last thread of a family takes its folder along, and leaves no tex
         UPDATE orchestration_v2_effect_outbox SET status = 'succeeded'
         WHERE effect_type <> 'thread-content.purge'
       `;
-      yield* storage.release(threadId);
+      yield* storage.release(threadId, (closing) =>
+        Effect.sync(() => retired.push(`closed ${closing}`)),
+      );
       yield* maintenance.purgeDeletedThread(threadId);
       yield* storage.finish(threadId);
     });
-    yield* storage.release(parent);
+    yield* storage.release(parent, () => Effect.die("A live thread keeps its session"));
     assert.isTrue(yield* fileSystem.exists(directory), "a live thread keeps its folder");
     yield* remove(parent);
     assert.isTrue(yield* fileSystem.exists(directory), "its fork still uses the folder");
     assert.equal(yield* secureDelete, 1);
     yield* remove(fork);
     assert.isFalse(yield* fileSystem.exists(directory));
-    assert.include(retired, directory);
+    // Once for each provider that has temporary threads, after the family's sessions are closed.
+    assert.deepEqual(retired, [`closed ${directory}`, directory, directory]);
 
     const tables = yield* sql<{ readonly name: string }>`
       SELECT name FROM sqlite_master WHERE type = 'table'
