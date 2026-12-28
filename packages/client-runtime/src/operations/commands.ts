@@ -283,7 +283,7 @@ export type StopThreadSessionInput = ThreadCommandInput;
 export interface ForkThreadFromRunInput extends CommandMetadata {
   readonly temporaryContinuation?: {
     readonly modelSelection: ModelSelection;
-    readonly worktree?: { readonly path: string; readonly refName: string };
+    readonly newWorktree?: boolean;
   };
   readonly sourceThreadId: ThreadId;
   readonly targetThreadId: ThreadId;
@@ -1266,7 +1266,7 @@ export const stopThreadSession = Effect.fn("EnvironmentCommands.stopThreadSessio
 export const forkThreadFromRun = Effect.fn("EnvironmentCommands.forkThreadFromRun")(function* (
   input: ForkThreadFromRunInput,
 ) {
-  return yield* dispatch({
+  const result = yield* dispatch({
     type: "thread.fork",
     commandId: yield* allocateCommandId(input),
     createdBy: "user",
@@ -1277,6 +1277,30 @@ export const forkThreadFromRun = Effect.fn("EnvironmentCommands.forkThreadFromRu
     ...(input.temporaryContinuation ? { temporaryContinuation: input.temporaryContinuation } : {}),
     ...(input.title === undefined ? {} : { title: input.title }),
   });
+  if (input.temporaryContinuation?.newWorktree) {
+    // Provision only an accepted temporary fork. Use the normal empty-thread launcher so
+    // project command permissions, setup scripts and the first-send barrier all apply.
+    const { thread } = yield* getProjection(input.targetThreadId, { fields: [] });
+    if (thread.temporary === true) {
+      yield* request(ORCHESTRATION_V2_WS_METHODS.launchThread, {
+        commandId: yield* allocateCommandId({}),
+        creationSource: input.creationSource ?? "web",
+        threadId: thread.id,
+        reuseExistingThread: true,
+        projectId: thread.projectId,
+        title: thread.title,
+        modelSelection: thread.modelSelection,
+        runtimeMode: thread.runtimeMode,
+        interactionMode: thread.interactionMode,
+        workspaceStrategy: {
+          type: "worktree",
+          baseRef: thread.branch ?? "HEAD",
+          startFromOrigin: false,
+        },
+      });
+    }
+  }
+  return result;
 });
 
 /**

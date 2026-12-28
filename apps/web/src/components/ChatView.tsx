@@ -155,6 +155,7 @@ import {
   workflowOpeningParentThreadId,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import {
+  canForkFromRun,
   getUserQueuedThreadRuns,
   hasPendingMergeBack,
   threadCanSteer,
@@ -3618,6 +3619,8 @@ export default function ChatView(props: ChatViewProps) {
     stay: () => void;
   } | null>(null);
   if (handoff && handoff.key !== routeThreadKey) setHandoff(null);
+  // A completed planning run can end with a proposed plan and no assistant message.
+  const continuationRun = serverProjection?.runs.find((run) => run.id === serverLatestRun?.runId);
   const onForkLatest = forkTarget ? forkLatest : undefined;
   const onCompactContext = () => {
     if (compactDisabled) return;
@@ -3632,8 +3635,17 @@ export default function ChatView(props: ChatViewProps) {
     onStartFromOriginChange,
     openProviderSetupStable,
   } = useComposerSelection({
-    offerTemporaryContinuation: (selection, stay) =>
-      setHandoff({ key: routeThreadKey, selection, stay }),
+    offerTemporaryContinuation: (selection, stay) => {
+      if (
+        embedded ||
+        serverProjection?.thread.lineage.sideChat ||
+        continuationRun?.providerInstanceId === selection.instanceId
+      ) {
+        stay();
+        return;
+      }
+      setHandoff({ key: routeThreadKey, selection, stay });
+    },
     environmentId,
     composerDraftTarget,
     draftThread,
@@ -4248,21 +4260,23 @@ export default function ChatView(props: ChatViewProps) {
           model={handoff.selection.model}
           grouped={serverConfig?.settings.threadGroupsEnabled === true}
           canContinue={Boolean(
-            forkTarget &&
-            forkTarget.sourceThreadId === activeThread.id &&
+            forkEnabled &&
+            continuationRun &&
+            canForkFromRun(continuationRun) &&
             latestRunSettled &&
-            !embedded,
+            continuationRun.providerInstanceId !== handoff.selection.instanceId,
           )}
           canCreateWorktree={Boolean(workspacePath && activeThreadBranch && canWriteSourceControl)}
           close={() => setHandoff(null)}
           stay={handoff.stay}
           start={(separate) => {
-            if (forkTarget && forkTarget.sourceThreadId === activeThread.id)
+            if (continuationRun)
               void onForkFromRunStable({
-                ...forkTarget,
+                sourceThreadId: activeThread.id,
+                runId: continuationRun.id,
                 continuation: {
                   modelSelection: handoff.selection,
-                  ...(separate && workspacePath ? { cwd: workspacePath } : {}),
+                  newWorktree: separate,
                 },
               });
           }}

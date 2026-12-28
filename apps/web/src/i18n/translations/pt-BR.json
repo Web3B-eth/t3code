@@ -5819,7 +5819,6 @@
   "cbf009f1ebed77fd": "Este provedor não permite reverter o histórico da conversa. Inicie uma nova thread.",
   "9f12d507f01db6a8": ["Reconecte ", ["environment"], " antes de reverter checkpoints."],
   "994ab7ae7bbd56f2": "Interrompa o turno atual antes de reverter checkpoints.",
-  "a2eba7ca8e88c788": "Não foi possível criar o worktree.",
   "6742616f8bdf1698": ["Fork de ", ["title"]],
   "fdf333d770d205eb": "Falha ao criar um fork desta resposta.",
   "9c6f5ea8d239c0b5": "O fork foi criado, mas os dados da thread não chegaram a este cliente. Reconecte e tente abri-la pela barra lateral.",

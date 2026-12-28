@@ -5859,7 +5859,6 @@
   "cbf009f1ebed77fd": "Este proveedor no permite revertir el historial de conversación. Inicia un hilo nuevo.",
   "9f12d507f01db6a8": ["Vuelve a conectar ", ["environment"], " antes de revertir puntos de control."],
   "994ab7ae7bbd56f2": "Interrumpe el turno actual antes de revertir puntos de control.",
-  "a2eba7ca8e88c788": "No se pudo crear el worktree.",
   "6742616f8bdf1698": ["Bifurcación de ", ["title"]],
   "fdf333d770d205eb": "No se pudo bifurcar esta respuesta.",
   "9c6f5ea8d239c0b5": "Se creó la bifurcación, pero los datos de su hilo no llegaron a este cliente. Vuelve a conectar y prueba a abrirla desde la barra lateral.",

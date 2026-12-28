@@ -7721,9 +7721,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           providerInstanceId: continuation.modelSelection.instanceId,
           modelSelection: continuation.modelSelection,
           lineage: { ...fork.lineage, rootThreadId: command.targetThreadId },
-          ...(continuation.worktree
-            ? { branch: continuation.worktree.refName, worktreePath: continuation.worktree.path }
-            : {}),
+          ...(continuation.newWorktree ? { worktreePath: null } : {}),
         }
       : fork;
     yield* emitEvent({

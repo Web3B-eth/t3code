@@ -5900,7 +5900,6 @@
   "cbf009f1ebed77fd": "Ce fournisseur ne permet pas d’annuler l’historique de conversation. Démarrez plutôt un nouveau fil.",
   "9f12d507f01db6a8": ["Reconnectez ", ["environment"], " avant de restaurer des points de contrôle."],
   "994ab7ae7bbd56f2": "Interrompez le tour en cours avant de restaurer des points de contrôle.",
-  "a2eba7ca8e88c788": "Impossible de créer le worktree.",
   "6742616f8bdf1698": ["Fork de ", ["title"]],
   "fdf333d770d205eb": "Impossible de créer un fork depuis cette réponse.",
   "9c6f5ea8d239c0b5": "Le fork a été créé, mais les données de son fil ne sont pas parvenues à ce client. Reconnectez-vous et essayez de l’ouvrir depuis la barre latérale.",

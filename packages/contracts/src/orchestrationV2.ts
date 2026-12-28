@@ -4177,7 +4177,7 @@ export const OrchestrationV2Command = Schema.Union([
     temporaryContinuation: Schema.optional(
       Schema.Struct({
         modelSelection: ModelSelection,
-        worktree: Schema.optional(Schema.Struct({ path: NonBlankString, refName: GitRefName })),
+        newWorktree: Schema.optional(Schema.Boolean),
       }),
     ),
     createdAt: Schema.optional(Schema.DateTimeUtc),

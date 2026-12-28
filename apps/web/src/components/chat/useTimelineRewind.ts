@@ -23,7 +23,6 @@ import { buildThreadRouteParams } from "../../threadRoutes";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { threadEnvironment } from "../../state/threads";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { vcsEnvironment } from "../../state/vcs";
 import { readThreadShell, waitForThreadShell } from "../../state/entities";
 import { openRevertConfirm } from "./ChatOverlayHosts";
 import { assetEnvironment } from "../../state/assets";
@@ -182,9 +181,11 @@ export function useTimelineRewind(input: TimelineRewindInput) {
   };
   const onConfirmRevertStable = useStableCallback(onConfirmRevert);
 
-  const createWorktree = useAtomCommand(vcsEnvironment.createWorktree, { reportFailure: false });
   const onForkFromRun = async (input: {
-    readonly continuation?: { readonly modelSelection: ModelSelection; readonly cwd?: string };
+    readonly continuation?: {
+      readonly modelSelection: ModelSelection;
+      readonly newWorktree: boolean;
+    };
     readonly sourceThreadId: ThreadId;
     readonly runId: RunId;
   }) => {
@@ -193,41 +194,13 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     const targetThreadId = newThreadId();
     const targetThreadRef = scopeThreadRef(environmentId, targetThreadId);
     const continuation = input.continuation;
-    let worktree;
-    if (continuation?.cwd) {
-      const created = await createWorktree({
-        environmentId,
-        input: {
-          cwd: continuation.cwd,
-          refName: "HEAD",
-          newRefName: "t3/" + targetThreadId.slice(0, 12),
-          path: null,
-        },
-      });
-      if (created._tag === "Failure") {
-        setThreadError(
-          activeThread.id,
-          thrownErrorMessage(squashAtomCommandFailure(created), m) ??
-            m(msg("Could not create the worktree.")),
-        );
-        return;
-      }
-      worktree = created.value.worktree;
-    }
     const result = await forkThreadFromRun({
       environmentId,
       input: {
         sourceThreadId: input.sourceThreadId,
         targetThreadId,
         runId: input.runId,
-        ...(continuation
-          ? {
-              temporaryContinuation: {
-                modelSelection: continuation.modelSelection,
-                ...(worktree ? { worktree } : {}),
-              },
-            }
-          : {}),
+        ...(continuation ? { temporaryContinuation: continuation } : {}),
         title: continuation ? activeThread.title : m(msg`${{ title: activeThread.title }} fork`),
       },
     });

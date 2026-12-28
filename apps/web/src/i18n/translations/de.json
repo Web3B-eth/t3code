@@ -6046,7 +6046,6 @@
   "cbf009f1ebed77fd": "Dieser Anbieter unterstützt das Zurücksetzen des Gesprächsverlaufs nicht. Starte stattdessen einen neuen Thread.",
   "9f12d507f01db6a8": ["Verbinde ", ["environment"], " neu, bevor du Checkpoints zurücksetzt."],
   "994ab7ae7bbd56f2": "Unterbrich die aktuelle Runde, bevor du Checkpoints zurücksetzt.",
-  "a2eba7ca8e88c788": "Der Worktree konnte nicht erstellt werden.",
   "6742616f8bdf1698": ["Fork von ", ["title"]],
   "fdf333d770d205eb": "Diese Antwort konnte nicht geforkt werden.",
   "9c6f5ea8d239c0b5": "Der Fork wurde erstellt, aber seine Thread-Daten haben diesen Client nicht erreicht. Verbinde dich neu und versuche, ihn über die Seitenleiste zu öffnen.",
