@@ -3644,6 +3644,8 @@ export default function ChatView(props: ChatViewProps) {
         stay();
         return;
       }
+      const composer = composerRef.current;
+      if (composer?.isModelPickerOpen()) composer.toggleModelPicker();
       setHandoff({ key: routeThreadKey, selection, stay });
     },
     environmentId,
@@ -4257,7 +4259,12 @@ export default function ChatView(props: ChatViewProps) {
     >
       {handoff && handoff.key === routeThreadKey ? (
         <TemporaryContinuationDialog
-          model={handoff.selection.model}
+          model={
+            providerStatuses
+              .find((provider) => provider.instanceId === handoff.selection.instanceId)
+              ?.models.find((model) => model.slug === handoff.selection.model)?.name ??
+            handoff.selection.model
+          }
           grouped={serverConfig?.settings.threadGroupsEnabled === true}
           canContinue={Boolean(
             forkEnabled &&
