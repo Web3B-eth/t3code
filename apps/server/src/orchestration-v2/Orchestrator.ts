@@ -7721,9 +7721,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           providerInstanceId: continuation.modelSelection.instanceId,
           modelSelection: continuation.modelSelection,
           lineage: { ...fork.lineage, rootThreadId: command.targetThreadId },
-          ...(continuation.newWorktree ? { worktreePath: null } : {}),
+          // Only a bound worktree tracks its branch. The project checkout may have changed.
+          ...(continuation.newWorktree
+            ? { worktreePath: null, branch: fork.worktreePath === null ? null : fork.branch }
+            : {}),
         }
       : fork;
+    if (continuation?.newWorktree) {
+      // The empty launch takes over this guard when it holds the workspace.
+      yield* worktreeSetupTracker.failWorkspace(
+        command.targetThreadId,
+        "The requested worktree launch has not started.",
+      );
+    }
     yield* emitEvent({
       type: "thread.created",
       threadId: command.targetThreadId,
