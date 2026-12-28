@@ -87,12 +87,13 @@ describe("buildThreadActionMenuItems", () => {
 
 describe("temporary threads", () => {
   it("offers to keep one, and to make a kept one temporary again", () => {
-    const labels = (temporary: boolean | null) =>
+    const labels = (temporary: boolean | null, isSettled = false) =>
       [
-        buildThreadActionMenuItems({ ...baseState, temporary }),
+        buildThreadActionMenuItems({ ...baseState, temporary, isSettled }),
         buildSidebarThreadMenuItems({
           ...baseState,
           temporary,
+          isSettled,
           canTriage: true,
           grouped: false,
           canShareWithGuest: false,
@@ -107,6 +108,7 @@ describe("temporary threads", () => {
       );
     expect(labels(true)).toEqual([["Keep thread"], ["Keep thread"]]);
     expect(labels(false)).toEqual([["Make temporary again"], ["Make temporary again"]]);
+    expect(labels(false, true)).toEqual([[], []]);
     expect(labels(null)).toEqual([[], []]);
   });
 

@@ -110,7 +110,7 @@ Settling a temporary thread deletes it, instead of moving it to **Settled**. Use
 
 - **Start** (web/desktop): Click **Temporary** beside the permission mode of a new thread. To start every OpenCode thread this way, turn on **Settings → Providers → OpenCode → Start threads as temporary**. Threads that an agent, a scheduled task or the `t3` command starts do not follow that setting.
 - **Settle**: Web and desktop ask before they delete the thread. [Automatic settlement](#settlement-rules-and-hooks) and the mobile apps do not ask. To keep a thread from settling by itself, set **Auto-settle behavior → Never**.
-- **Keep**: Choose **Keep thread** in the thread's header or menu. It then settles like any other thread. **Make temporary again** reverses this, unless the thread has moved to another provider since.
+- **Keep**: Choose **Keep thread** in the thread's header or menu. It then settles like any other thread. **Make temporary again** reverses this, unless the thread has moved to another provider since. Un-settle a settled thread first.
 - **Forks, side chats, and subagents** are temporary too. Side chats and subagents go when their parent thread is deleted. A fork is a thread of its own, and still shows the messages it took from a thread that is gone.
 - Search and other agents cannot find a temporary thread. Its own subagents and side chats can. T3 Code writes its title and branch name with the thread's own provider, and the app keeps no offline copy of it.
 

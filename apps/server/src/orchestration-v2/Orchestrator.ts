@@ -6037,6 +6037,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         if (thread.handoff != null) {
           return yield* reject("A thread that was moved to another machine cannot be temporary.");
         }
+        // Settling is what deletes it, and a settled thread has that behind it.
+        if (thread.settledOverride === "settled") {
+          return yield* reject("Un-settle this thread before you make it temporary again.");
+        }
         // While it was kept, another provider may have stored a copy that deletion leaves behind.
         const { providerThreads } = yield* projectionStore
           .getThreadRecords(command.threadId, ["providerThreads"])

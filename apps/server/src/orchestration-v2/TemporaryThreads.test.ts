@@ -108,6 +108,15 @@ const settle = (threadId: ThreadId) =>
   Effect.flatMap(Orchestrator.OrchestratorV2, (orchestrator) =>
     orchestrator.dispatch({ type: "thread.settle", commandId: nextCommandId(), threadId }),
   );
+const unsettle = (threadId: ThreadId) =>
+  Effect.flatMap(Orchestrator.OrchestratorV2, (orchestrator) =>
+    orchestrator.dispatch({
+      type: "thread.unsettle",
+      commandId: nextCommandId(),
+      threadId,
+      reason: "user",
+    }),
+  );
 const setTemporary = (threadId: ThreadId, enabled: boolean) =>
   Effect.flatMap(Orchestrator.OrchestratorV2, (orchestrator) =>
     orchestrator.dispatch({
@@ -256,8 +265,12 @@ it.effect("a kept thread settles like any other, and can be made temporary again
     assert.equal(settled.settledOverride, "settled");
     assert.isNull(settled.deletedAt);
 
+    // Settling is what deletes a temporary thread, so a settled one would stay for good.
+    yield* setTemporary(kept, true).pipe(Effect.flip);
+    yield* unsettle(kept);
     yield* setTemporary(kept, true);
-    assert.isTrue((yield* readThread(kept)).temporary);
+    yield* settle(kept);
+    assert.isNotNull((yield* readThread(kept)).deletedAt);
 
     const ordinary = yield* create("ordinary", { temporary: false });
     yield* setTemporary(ordinary, true).pipe(Effect.flip);

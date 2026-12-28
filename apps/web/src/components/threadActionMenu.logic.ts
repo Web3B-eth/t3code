@@ -58,10 +58,11 @@ export function threadTemporaryChoice(thread: {
 }
 
 function temporaryMenuItems(
-  temporary: boolean | null | undefined,
+  { temporary, isSettled }: Pick<ThreadActionMenuState, "temporary" | "isSettled">,
   resolve: MessageResolver,
 ): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
-  if (temporary == null) return [];
+  // Settling is what deletes a temporary thread, so a settled one is offered this once un-settled.
+  if (temporary == null || (!temporary && isSettled)) return [];
   return [
     temporary
       ? { id: "keep", label: resolve(msg("Keep thread")), icon: "archive" }
@@ -446,7 +447,7 @@ export function buildSidebarThreadMenuItems(
               },
         ]
       : []),
-    ...temporaryMenuItems(state.temporary, resolve).map(({ icon: _icon, ...item }) => item),
+    ...temporaryMenuItems(state, resolve).map(({ icon: _icon, ...item }) => item),
     ...(state.hasCompletedRun && !state.isRunning
       ? [{ id: "mark-unread" as const, label: resolve(msg("Mark unread")) }]
       : []),
@@ -622,7 +623,7 @@ export function buildThreadActionMenuItems(
             : { id: "settle" as const, label: resolve(msg("Settle thread")), icon: "circle-check" },
         ]
       : []),
-    ...temporaryMenuItems(state.temporary, resolve),
+    ...temporaryMenuItems(state, resolve),
     ...(state.supports.snooze
       ? [
           state.isSnoozed
