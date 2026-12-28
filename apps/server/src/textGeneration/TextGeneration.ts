@@ -230,7 +230,6 @@ export const make = Effect.gen(function* () {
           Deferred.succeed(admitted, undefined).pipe(
             Effect.andThen(service.generateBranchName({ ...input, modelSelection })),
           ),
-        input.isolatedStorageDir,
       ).pipe(Effect.raceFirst(admissionTimeout));
     }),
     generateReviewGuide: Effect.fn("TextGeneration.generateReviewGuide")(function (input) {

@@ -190,7 +190,6 @@ export function fromRunner(
       modelSelection: input.modelSelection,
       attachments: input.attachments,
       responseTimeout: input.responseTimeout,
-      isolatedStorageDir: input.isolatedStorageDir,
       ...buildBranchNamePrompt({
         message: input.message,
         attachments: input.attachments,

@@ -79,7 +79,6 @@ import * as Orchestrator from "./Orchestrator.ts";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
-import * as TemporaryThreadStorage from "./TemporaryThreadStorage.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
@@ -369,7 +368,6 @@ const make = Effect.gen(function* () {
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const textGeneration = yield* TextGeneration.TextGeneration;
-  const temporaryStorage = yield* TemporaryThreadStorage.TemporaryThreadStorage;
   const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
   const ids = yield* IdAllocator.IdAllocatorV2;
   const threads = yield* ThreadManagement.ThreadManagementService;
@@ -783,7 +781,6 @@ const make = Effect.gen(function* () {
                   yield* providerRegistry.getProviders,
                   input.projectId,
                 );
-          const { thread } = yield* threads.getThreadRecords(threadId, []);
           return yield* textGeneration.generateBranchName({
             naming: {
               mode: settings.branchNamingMode,
@@ -794,8 +791,7 @@ const make = Effect.gen(function* () {
             message: message.text,
             attachments: message.attachments,
             ...(message.context ? { context: message.context } : {}),
-            modelSelection: TemporaryThreadStorage.textModelFor(thread, modelSelection),
-            isolatedStorageDir: yield* temporaryStorage.directoryFor(thread),
+            modelSelection,
             projectId: input.projectId,
             responseTimeout: BRANCH_NAME_TIMEOUT,
           });
@@ -827,9 +823,13 @@ const make = Effect.gen(function* () {
         input.workspaceStrategy.type === "existing_worktree"
           ? input.workspaceStrategy.worktreePath
           : null;
+      // A branch outlives its thread, and a generated name tells what the conversation was about.
+      const namesBranch =
+        reused === undefined &&
+        (yield* threads.getThreadRecords(threadId, [])).thread.temporary !== true;
       // The agent waits for this LLM call; start it now so it overlaps fetch, checkout and setup.
       const branchName =
-        reused === undefined &&
+        namesBranch &&
         initialMessage !== undefined &&
         (input.workspaceStrategy.type === "worktree" || worktreePath !== null) &&
         branch !== null &&
@@ -1117,7 +1117,7 @@ const make = Effect.gen(function* () {
       }
 
       if (
-        reused === undefined &&
+        namesBranch &&
         worktreePath !== null &&
         branch !== null &&
         initialMessage !== undefined &&

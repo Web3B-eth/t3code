@@ -29,8 +29,8 @@ export class TemporaryThreadStorageError extends Schema.TaggedError<TemporaryThr
 }
 
 /**
- * The model that writes a thread's title and branch name. A temporary thread's words go only to the
- * provider that already has them.
+ * The model that writes a thread's title. A temporary thread's words go only to the provider that
+ * already has them.
  */
 export const textModelFor = (
   thread: Pick<OrchestrationV2AppThread, "temporary" | "modelSelection">,
