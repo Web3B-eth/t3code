@@ -12,7 +12,6 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
-import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
@@ -103,24 +102,6 @@ export const make = Effect.gen(function* () {
         IS NOT NULL
   `.pipe(NodeSqliteClient.readOnly);
 
-  // A purge held back by an earlier step runs in a later sweep, which must overwrite its text too.
-  const unpurged = sql<{ readonly waiting: number }>`
-    SELECT EXISTS (
-      SELECT 1 FROM orchestration_v2_projection_threads
-      WHERE (deleted_at IS NULL OR title <> ${ProjectionMaintenance.DELETED_THREAD_TITLE})
-        AND (CASE WHEN json_valid(payload_json) THEN json_type(payload_json, '$.temporary') END)
-          IS NOT NULL
-    ) AS waiting
-  `.pipe(
-    NodeSqliteClient.readOnly,
-    Effect.map((rows) => rows[0]?.waiting !== 0),
-  );
-
-  // Freed database pages keep their old text until reused. Streaming rewrites rows too, so this
-  // covers a temporary thread's whole life and not only its purge.
-  const secureDelete = (enabled: boolean) =>
-    sql.unsafe(`PRAGMA secure_delete = ${enabled ? "ON" : "OFF"}`).pipe(Effect.asVoid);
-
   const discard = Effect.fn("TemporaryThreadStorage.discard")(function* (name: string) {
     const directory = path.join(root, name);
     for (const instanceId of yield* registry.list()) {
@@ -134,7 +115,6 @@ export const make = Effect.gen(function* () {
     thread: StoredThread,
   ) {
     if (thread.temporary === undefined) return undefined;
-    yield* secureDelete(true);
     return path.join(root, yield* folderName(thread.lineage.rootThreadId));
   }, failAs("locate"));
 
@@ -144,7 +124,6 @@ export const make = Effect.gen(function* () {
   ) {
     const thread = yield* projectionStore.findThread(threadId);
     if (thread === null || thread.temporary === undefined || thread.deletedAt === null) return;
-    yield* secureDelete(true);
     const { rootThreadId } = thread.lineage;
     if ((yield* liveRoots).some((row) => row.root_thread_id === rootThreadId)) return;
     const name = yield* folderName(rootThreadId);
@@ -155,8 +134,11 @@ export const make = Effect.gen(function* () {
   const finish = Effect.fn("TemporaryThreadStorage.finish")(function* (threadId: ThreadId) {
     const thread = yield* projectionStore.findThread(threadId);
     if (thread === null || thread.temporary === undefined) return;
-    yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`;
-    if (!(yield* unpurged)) yield* secureDelete(false);
+    // Fails while another reader or writer holds the log, so that the purge runs again later.
+    const [checkpoint] = yield* sql<{ readonly busy: number }>`PRAGMA wal_checkpoint(TRUNCATE)`;
+    if (checkpoint?.busy === 1) {
+      return yield* new TemporaryThreadStorageError({ operation: "finish" });
+    }
   }, failAs("finish"));
 
   // Catches a folder whose removal a crash or an exhausted retry left undone.
@@ -164,7 +146,6 @@ export const make = Effect.gen(function* () {
     // Listed before the threads are read, so a folder made meanwhile is not mistaken for a leftover.
     const names = yield* fileSystem.readDirectory(root).pipe(Effect.orElseSucceed(() => []));
     const live = yield* liveRoots;
-    if (yield* unpurged) yield* secureDelete(true);
     const keep = new Set(yield* Effect.forEach(live, (row) => folderName(row.root_thread_id)));
     yield* Effect.forEach(names, (name) => (keep.has(name) ? Effect.void : discard(name)), {
       discard: true,

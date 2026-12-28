@@ -316,9 +316,6 @@ it.effect("the last thread of a family takes its folder along, and leaves no tex
     yield* fileSystem.makeDirectory(directory, { recursive: true });
 
     const sql = yield* SqlClient.SqlClient;
-    const secureDelete = sql<{ readonly secure_delete: number }>`PRAGMA secure_delete`.pipe(
-      Effect.map((rows) => rows[0]?.secure_delete),
-    );
     yield* orchestrator.dispatch({
       type: "message.dispatch",
       commandId: nextCommandId(),
@@ -351,7 +348,6 @@ it.effect("the last thread of a family takes its folder along, and leaves no tex
     assert.isTrue(yield* fileSystem.exists(directory), "a live thread keeps its folder");
     yield* remove(parent);
     assert.isTrue(yield* fileSystem.exists(directory), "its fork still uses the folder");
-    assert.equal(yield* secureDelete, 1);
     yield* remove(fork);
     assert.isFalse(yield* fileSystem.exists(directory));
     // Once for each provider that has temporary threads, after the family's sessions are closed.
@@ -366,7 +362,8 @@ it.effect("the last thread of a family takes its folder along, and leaves no tex
       ),
     );
     assert.deepEqual(holding, []);
-    assert.equal(yield* secureDelete, 0);
+    // What it overwrites in the file, no query can show.
+    assert.deepEqual(yield* sql`PRAGMA secure_delete`, [{ secure_delete: 1 }]);
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
 

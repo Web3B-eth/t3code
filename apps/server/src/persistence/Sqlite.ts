@@ -105,6 +105,8 @@ const makeLayerSetup = <E, R>(
       yield* sql`PRAGMA busy_timeout = 5000;`;
       const { latest } = yield* checkMigrations();
       yield* sql`PRAGMA foreign_keys = ON;`;
+      // Freed space otherwise keeps the text of deleted threads until SQLite reuses it.
+      yield* sql`PRAGMA secure_delete = ON;`;
       // FULL fsyncs every event commit; NORMAL syncs only at WAL checkpoints.
       // App crashes lose nothing; OS crashes or power loss can roll back post-checkpoint commits without corruption.
       yield* sql`PRAGMA synchronous = NORMAL;`;
