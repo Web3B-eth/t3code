@@ -251,6 +251,9 @@ interface EarlyShellLoad {
   readonly session: Ref.Ref<RpcSession | undefined>;
 }
 
+/** Can be deleted while this client is closed, so nothing of it is saved here. */
+const isTemporary = (thread: OrchestrationV2ThreadShell) => thread.temporary === true;
+
 interface LiveShell {
   readonly snapshot: OrchestrationV2ShellSnapshot;
   // Read together with the rows, so a save never pairs them with another snapshot's origin.
@@ -342,7 +345,29 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         lastPersisted = latest.value;
         return;
       }
-      const saved = yield* cache.saveShell(environmentId, snapshot, origin).pipe(
+      const temporary = [...snapshot.threads, ...snapshot.archivedThreads].filter(isTemporary);
+      // One that was kept for a while left a copy of its messages, whether or not it is open here.
+      const known = lastPersisted?.snapshot;
+      const wasTemporary = new Set(
+        [...(known?.threads ?? []), ...(known?.archivedThreads ?? [])]
+          .filter(isTemporary)
+          .map(({ id }) => id),
+      );
+      const saved = yield* Effect.forEach(
+        temporary.filter(({ id }) => !wasTemporary.has(id)),
+        ({ id }) => cache.removeThread(environmentId, id),
+        { discard: true },
+      ).pipe(
+        Effect.andThen(
+          temporary.length === 0
+            ? cache.saveShell(environmentId, snapshot, origin)
+            : // Without an origin, the next start loads all rows and so gets the left out ones back.
+              cache.saveShell(environmentId, {
+                ...snapshot,
+                threads: snapshot.threads.filter((thread) => !isTemporary(thread)),
+                archivedThreads: snapshot.archivedThreads.filter((thread) => !isTemporary(thread)),
+              }),
+        ),
         Effect.as(true),
         Effect.catch((error) =>
           Effect.logWarning("Could not persist environment shell cache.").pipe(

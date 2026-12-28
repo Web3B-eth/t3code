@@ -14,7 +14,8 @@ import * as McpInvocationContext from "./McpInvocationContext.ts";
 
 /**
  * Thread management as an agent sees it: a temporary thread exists only for the agents of its own
- * family. For everyone else, an outside or linked client included, its id finds nothing.
+ * family and the one that launched it. For everyone else, an outside or linked client included,
+ * its id finds nothing.
  */
 const make = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
@@ -30,7 +31,12 @@ const make = Effect.gen(function* () {
     if (callerId === undefined) return false;
     if (callerId === target.id) return true;
     const caller = yield* threads.getThreadShell(callerId).pipe(Effect.orElseSucceed(() => null));
-    return caller?.lineage.rootThreadId === target.lineage.rootThreadId;
+    if (caller?.lineage.rootThreadId === target.lineage.rootThreadId) return true;
+    const launcher = yield* threads.getThreadRecords(target.id, []).pipe(
+      Effect.map(({ thread }) => thread.launchedFrom?.threadId),
+      Effect.orElseSucceed(() => undefined),
+    );
+    return launcher === callerId;
   });
 
   const getThreadShell = Effect.fn("temporaryThreadVisibility.getThreadShell")(function* (
@@ -48,6 +54,11 @@ const make = Effect.gen(function* () {
       threads: yield* Effect.filter(snapshot.threads, canSee),
       archivedThreads: yield* Effect.filter(snapshot.archivedThreads, canSee),
     };
+  });
+  const listProjectThreads = Effect.fn("temporaryThreadVisibility.listProjectThreads")(function* (
+    input: Parameters<typeof threads.listProjectThreads>[0],
+  ) {
+    return yield* Effect.filter(yield* threads.listProjectThreads(input), canSee);
   });
   const getThreadRecords = Effect.fn("temporaryThreadVisibility.getThreadRecords")(function* <
     K extends ProjectionRecordField,
@@ -75,6 +86,7 @@ const make = Effect.gen(function* () {
     ...threads,
     getThreadShell,
     getShellSnapshot,
+    listProjectThreads,
     getThreadRecords,
     getProjectThreadRecords,
   });

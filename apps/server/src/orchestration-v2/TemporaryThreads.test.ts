@@ -1,7 +1,14 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { CommandId, EventId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  EventId,
+  MessageId,
+  ProjectId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2AppThread,
   OrchestrationV2Command,
@@ -16,10 +23,17 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import {
+  makeMessage,
+  makeRun,
+  messageUpdatedEvent,
+  runEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
+import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
@@ -59,23 +73,28 @@ const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
   makeAdapter(byChoice, "optional"),
   makeAdapter(unsupported),
 ]);
-const layerTest = Layer.mergeAll(
-  ProviderReplayHarness.layerWithRegistry({ name: "temporary-threads" }, layerRegistry, {
-    databaseLayer: SqlitePersistence.layerMemory,
-    runEffectWorker: false,
-  }),
-  layerRegistry,
-  ProjectionMaintenance.layer,
-).pipe(
-  Layer.provideMerge(ProjectionStore.layer),
-  Layer.provideMerge(SqlitePersistence.layerMemory),
-  Layer.provideMerge(
-    ServerConfig.layerTest(process.cwd(), { prefix: "t3-temporary-threads-" }).pipe(
-      Layer.provide(NodeServices.layer),
+const layerWith = (
+  database: typeof SqlitePersistence.layerMemory,
+  options: ProviderReplayHarness.ProviderReplayLayerOptions,
+) =>
+  Layer.mergeAll(
+    ProviderReplayHarness.layerWithRegistry({ name: "temporary-threads" }, layerRegistry, {
+      databaseLayer: database,
+      ...options,
+    }).pipe(Layer.provide(TemporaryThreadStorage.layer)),
+    ProjectionMaintenance.layer,
+  ).pipe(
+    Layer.provideMerge(layerRegistry),
+    Layer.provideMerge(ProjectionStore.layer),
+    Layer.provideMerge(database),
+    Layer.provideMerge(
+      ServerConfig.layerTest(process.cwd(), { prefix: "t3-temporary-threads-" }).pipe(
+        Layer.provide(NodeServices.layer),
+      ),
     ),
-  ),
-  Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
-);
+    Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
+  );
+const layerTest = layerWith(SqlitePersistence.layerMemory, { runEffectWorker: false });
 
 let commands = 0;
 const nextCommandId = () => CommandId.make(`command:${(commands += 1)}`);
@@ -365,6 +384,78 @@ it.effect("the last thread of a family takes its folder along, and leaves no tex
     // What it overwrites in the file, no query can show.
     assert.deepEqual(yield* sql`PRAGMA secure_delete`, [{ secure_delete: 1 }]);
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+it.effect("the worker leaves no text of a settled thread and its fork in the database files", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const stateFolder = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-temporary-db-" });
+    const databasePath = path.join(stateFolder, "state.sqlite");
+    const textOnDisk = Effect.gen(function* () {
+      let found = "";
+      for (const file of yield* fileSystem.readDirectory(stateFolder)) {
+        const bytes = yield* fileSystem.readFile(path.join(stateFolder, file));
+        found += Buffer.from(bytes).toString("latin1");
+      }
+      return /Private question|heliotrope/.test(found);
+    });
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const source = yield* create("source");
+      const runId = RunId.make("run:source");
+      const now = yield* DateTime.now;
+      const events = yield* EventSink.EventSinkV2;
+      yield* events.write({
+        events: [
+          runEvent(
+            "run:source",
+            "run.created",
+            makeRun(source, runId, now, {
+              providerInstanceId: byDefault,
+              modelSelection: { instanceId: byDefault, model: "model" },
+            }),
+          ),
+          messageUpdatedEvent(
+            "message:source",
+            makeMessage(source, MessageId.make("message:run:source"), now, {
+              runId,
+              role: "user",
+              text: "Tell me about heliotrope",
+            }),
+          ),
+        ],
+      });
+      const fork = ThreadId.make("fork");
+      yield* orchestrator.dispatch({
+        type: "thread.fork",
+        commandId: nextCommandId(),
+        sourceThreadId: source,
+        targetThreadId: fork,
+        sourcePoint: { type: "run", runId },
+        title: "The heliotrope fork",
+        createdBy: "user",
+        creationSource: "web",
+      });
+      assert.isTrue((yield* readThread(fork)).temporary);
+      assert.equal((yield* readThread(fork)).group?.name, "Thread group");
+      assert.isTrue(yield* textOnDisk);
+      yield* settle(source);
+      yield* settle(fork);
+      yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+      assert.isFalse(yield* textOnDisk);
+    }).pipe(
+      Effect.provide(
+        layerWith(
+          SqlitePersistence.layerFromPath(databasePath).pipe(
+            Layer.provide(NodeServices.layer),
+            Layer.orDie,
+          ),
+          { threadGroupsEnabled: true, runEffectWorker: false },
+        ),
+      ),
+    );
+  }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer))),
 );
 
 it.effect("start-up removes only the folders no thread uses", () =>

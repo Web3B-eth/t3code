@@ -884,7 +884,8 @@ export function useThreadActions() {
           input: {
             cwd: threadProject.workspaceRoot,
             path: orphanedWorktreePath,
-            force: true,
+            // Settling only ever meant the conversation, so it keeps a worktree with uncommitted work.
+            force: opts.bySettling !== true,
           },
         })
       : AsyncResult.failure(

@@ -620,6 +620,8 @@ describe("thread action permissions", () => {
       "removeWorktree",
       "refreshStatus",
     ]);
+    // Uncommitted work outlives the conversation; the server refuses to remove it unforced.
+    expect(state.requests[1]).toMatchObject({ input: { force: false } });
   });
 
   it("keeps the worktree when a regular fork child shares it", async () => {
