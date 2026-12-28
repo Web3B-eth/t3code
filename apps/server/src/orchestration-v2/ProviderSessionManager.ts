@@ -103,6 +103,7 @@ import {
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { pullRequestWatchWillWake } from "./pullRequestWatch.ts";
+import * as TemporaryThreadStorage from "./TemporaryThreadStorage.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 
@@ -326,6 +327,10 @@ export interface ProviderSessionManagerV2Shape {
   readonly closeInstance: (
     instanceId: ProviderInstanceId,
   ) => Effect.Effect<void, ProviderSessionManagerV2Error>;
+  /** Ends the sessions that keep their data in this folder, before it is removed. */
+  readonly closeIsolated: (
+    isolatedStorageDir: string,
+  ) => Effect.Effect<void, ProviderSessionManagerV2Error>;
   readonly release: (input: {
     readonly providerSessionId: ProviderSessionId;
     readonly reason: ProviderSessionReleaseReason;
@@ -398,6 +403,7 @@ export class ProviderSessionManagerV2 extends Context.Service<
 
 interface LiveSessionEntry {
   readonly openedCwd: string | null;
+  readonly isolatedStorageDir: string | undefined;
   readonly attachedThreadIds: ReadonlySet<ThreadId>;
   readonly lastDetachedThreadId?: ThreadId;
   readonly loadedProviderThreadKeyByThread: ReadonlyMap<ThreadId, string>;
@@ -562,6 +568,7 @@ export const layerWithOptions = (
     ProviderSessionManagerV2,
     Effect.gen(function* () {
       const registry = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
+      const temporaryStorage = yield* TemporaryThreadStorage.TemporaryThreadStorage;
       const fileSystem = yield* FileSystem.FileSystem;
       const prepareTextCache = yield* DocumentText.makeAttachmentTextPreparer();
       const mcpSessionRegistry = yield* McpSessionRegistry.McpSessionRegistry;
@@ -4087,6 +4094,27 @@ export const layerWithOptions = (
 
               const adapter = yield* lookupAdapter(target);
               yield* checkDriver(target, adapter.driver);
+              const isolatedStorageDir = yield* Effect.gen(function* () {
+                const thread = yield* projectionStore.findThread(input.threadId);
+                if (thread?.temporary === undefined) return undefined;
+                const { sessions } = yield* adapter.getCapabilities();
+                if (sessions.temporaryThreads !== undefined) {
+                  return yield* temporaryStorage.directoryFor(thread);
+                }
+                if (!thread.temporary) return undefined;
+                return yield* new TemporaryThreadStorage.TemporaryThreadStorageError({
+                  operation: "locate",
+                });
+              }).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new ProviderSessionOpenError({
+                      instanceId: target.instanceId,
+                      providerSessionId: target.providerSessionId,
+                      cause,
+                    }),
+                ),
+              );
               const prepared = yield* prepareMcpSession(
                 input.threadId,
                 input.modelSelection.instanceId,
@@ -4136,6 +4164,7 @@ export const layerWithOptions = (
                       input.initialTurnAllowsPromptSuggestions === true,
                     promptSuggestions: promptSuggestionsEnabled,
                     backgroundCompaction: backgroundCompactionEnabled,
+                    ...(isolatedStorageDir === undefined ? {} : { isolatedStorageDir }),
                     ...(input.resumeFromSession === undefined
                       ? {}
                       : { resumeFromSession: input.resumeFromSession }),
@@ -4203,6 +4232,7 @@ export const layerWithOptions = (
                   .supportsMultipleProviderThreadsPerSession;
               const entry: LiveSessionEntry = {
                 openedCwd: cwd,
+                isolatedStorageDir,
                 attachedThreadIds: new Set([input.threadId]),
                 loadedProviderThreadKeyByThread: new Map(),
                 mcpCredentialIdByThread:
@@ -4325,6 +4355,23 @@ export const layerWithOptions = (
                 }),
             ),
           ),
+        closeIsolated: Effect.fn("ProviderSessionManager.closeIsolated")(
+          function* (isolatedStorageDir) {
+            for (const entry of (yield* Ref.get(sessions)).values()) {
+              if (entry.isolatedStorageDir !== isolatedStorageDir) continue;
+              const { providerSessionId } = entry.runtime;
+              yield* releaseEntry({
+                providerSessionId,
+                reason: "manual_shutdown",
+                detail: "Thread deleted.",
+              }).pipe(
+                Effect.mapError(
+                  (cause) => new ProviderSessionCloseError({ providerSessionId, cause }),
+                ),
+              );
+            }
+          },
+        ),
         closeInstance: Effect.fn("ProviderSessionManager.closeInstance")(
           function* (instanceId) {
             const active = [...(yield* Ref.get(sessions)).values()].filter(

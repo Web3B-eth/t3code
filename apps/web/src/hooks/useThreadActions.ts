@@ -29,6 +29,7 @@ import { type M, getMessages, useMessages, msg, part, plural } from "gt-react";
 import { useRouter } from "@tanstack/react-router";
 
 import { getFallbackThreadIdAfterDelete, pinOrderKeyBetween } from "../components/Sidebar.logic";
+import { threadTemporaryChoice } from "../components/threadActionMenu.logic";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { environmentSession, readEnvironmentScope } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -389,6 +390,9 @@ export function useThreadActions() {
   const unpinThreadMutation = useOrchestrationCommand(threadEnvironment.unpin, {
     reportFailure: false,
   });
+  const setThreadTemporaryMutation = useOrchestrationCommand(threadEnvironment.setTemporary, {
+    reportFailure: false,
+  });
   const setThreadAutoSettleMutation = useOrchestrationCommand(threadEnvironment.setAutoSettle, {
     reportFailure: false,
   });
@@ -554,10 +558,15 @@ export function useThreadActions() {
 
   const deleteThread = async (
     target: ScopedThreadRef,
-    opts: { deletedThreadKeys?: ReadonlySet<string> } = {},
+    opts: {
+      deletedThreadKeys?: ReadonlySet<string>;
+      /** Settle a temporary thread: the server applies the settle checks, then deletes it. */
+      bySettling?: boolean;
+    } = {},
   ) => {
     const permissionFailure = threadOperationFailure(target, m);
     if (permissionFailure) return permissionFailure;
+    const removeThread = opts.bySettling ? settleThreadMutation : deleteThreadMutation;
     const liveResolved = resolveThreadTarget(target);
     const archivedThread = liveResolved === null ? readArchivedThreadShell(target) : null;
     const resolved =
@@ -577,7 +586,7 @@ export function useThreadActions() {
         });
         if (family._tag === "Success") threads = [...family.value.threads];
       }
-      const result = await deleteThreadMutation({
+      const result = await removeThread({
         environmentId: target.environmentId,
         input: { threadId: target.threadId },
       });
@@ -670,6 +679,7 @@ export function useThreadActions() {
       });
     const findOrphanedWorktreePath = async (
       candidates: ReadonlyArray<Pick<typeof thread, "id" | "worktreePath">>,
+      threadIsGone = false,
     ) => {
       const liveProjects = readProjects().filter(
         (project) => project.environmentId === threadRef.environmentId,
@@ -694,7 +704,8 @@ export function useThreadActions() {
         });
         return occupants._tag === "Success" &&
           !occupants.value.threadIds.some(
-            (threadId) => threadId !== threadRef.threadId && !removedIds.has(threadId),
+            (threadId) =>
+              (threadIsGone || threadId !== threadRef.threadId) && !removedIds.has(threadId),
           )
           ? worktreePath
           : null;
@@ -766,7 +777,7 @@ export function useThreadActions() {
     }
 
     // Not awaited: a thread's commands run in order, and the delete hides the row at once.
-    if (thread.runtime !== null) {
+    if (thread.runtime !== null && !opts.bySettling) {
       void stopThreadSession({
         environmentId: threadRef.environmentId,
         input: { threadId: threadRef.threadId },
@@ -792,7 +803,7 @@ export function useThreadActions() {
     const stopWatchingHistory = router.history.subscribe(({ action }) => {
       if (action.type !== "REPLACE") navigatedDuringDelete = true;
     });
-    const deleteResult = await deleteThreadMutation({
+    const deleteResult = await removeThread({
       environmentId: threadRef.environmentId,
       input: { threadId: threadRef.threadId },
     }).finally(stopWatchingHistory);
@@ -854,11 +865,15 @@ export function useThreadActions() {
             (shell) => shell.id !== threadRef.threadId && !removedIds.has(shell.id),
           )
         : [];
-    const stillOrphaned = await findOrphanedWorktreePath([
-      { id: threadRef.threadId, worktreePath: orphanedWorktreePath },
-      ...survivingLiveThreads,
-      ...survivingArchivedThreads,
-    ]);
+    // Another client can keep a temporary thread first; then settling left it and its worktree.
+    const stillOrphaned = await findOrphanedWorktreePath(
+      [
+        { id: threadRef.threadId, worktreePath: orphanedWorktreePath },
+        ...survivingLiveThreads,
+        ...survivingArchivedThreads,
+      ],
+      opts.bySettling,
+    );
     if (stillOrphaned === null) {
       return deleteResult;
     }
@@ -869,7 +884,8 @@ export function useThreadActions() {
           input: {
             cwd: threadProject.workspaceRoot,
             path: orphanedWorktreePath,
-            force: true,
+            // Settling only ever meant the conversation, so it keeps a worktree with uncommitted work.
+            force: opts.bySettling !== true,
           },
         })
       : AsyncResult.failure(
@@ -946,6 +962,13 @@ export function useThreadActions() {
       },
     });
   };
+
+  /** False keeps a temporary thread, so settling it no longer deletes it. */
+  const setThreadTemporary = (target: ScopedThreadRef, enabled: boolean) =>
+    setThreadTemporaryMutation({
+      environmentId: target.environmentId,
+      input: { threadId: target.threadId, enabled },
+    });
 
   const setThreadAutoSettle = async (target: ScopedThreadRef, enabled: boolean) => {
     if (!readEnvironmentSupportsAutoSettleOptOut(target.environmentId)) {
@@ -1027,7 +1050,40 @@ export function useThreadActions() {
     return result;
   };
 
-  const settleThread = async (target: ScopedThreadRef) => {
+  /** Asks once for every temporary thread among these. Null when there is none to ask about. */
+  const confirmTemporarySettle = (
+    targets: ReadonlyArray<ScopedThreadRef>,
+  ): Promise<boolean> | null => {
+    const temporary = targets.flatMap((target) => {
+      const thread = resolveThreadTarget(target)?.thread;
+      return thread && threadTemporaryChoice(thread) === true ? [thread] : [];
+    });
+    const [first] = temporary;
+    if (first === undefined) return null;
+    const localApi = readLocalApi();
+    if (!localApi) return Promise.resolve(false);
+    return settlePromise(() =>
+      localApi.dialogs.confirm(
+        [
+          temporary.length === 1
+            ? m(msg`Settle and delete "${{ title: first.title }}"?`)
+            : m(msg`Settle and delete ${{ count: temporary.length }} temporary threads?`),
+          temporary.length === 1
+            ? m(msg("This thread is temporary. Settling it permanently deletes the conversation."))
+            : m(msg("Settling a temporary thread permanently deletes the conversation.")),
+        ].join("\n"),
+        { variant: "destructive" },
+      ),
+    ).then((result) => result._tag === "Success" && result.value);
+  };
+
+  const settleThread = async (
+    target: ScopedThreadRef,
+    opts: {
+      /** The caller already asked with confirmTemporarySettle. */
+      confirmed?: boolean;
+    } = {},
+  ) => {
     if (!readEnvironmentServerConfigLoaded(target.environmentId)) {
       return AsyncResult.failure(
         Cause.fail(
@@ -1039,6 +1095,13 @@ export function useThreadActions() {
       );
     }
     const resolved = resolveThreadTarget(target);
+    if (resolved && threadTemporaryChoice(resolved.thread) === true) {
+      // Declining reads as an interrupted command, which every caller takes as nothing to report.
+      if (!opts.confirmed && (await confirmTemporarySettle([target])) === false) {
+        return AsyncResult.failure(Cause.interrupt());
+      }
+      return deleteThread(target, { bySettling: true });
+    }
     const nowIso = new Date().toISOString();
     const wokeAt = resolved ? threadWokeAt(resolved.thread, { now: nowIso }) : null;
     const undoPlan = ThreadUndo.planThreadUndo("settle", resolved?.thread);
@@ -1298,6 +1361,8 @@ export function useThreadActions() {
     deleteThread,
     confirmAndDeleteThread,
     settleThread,
+    confirmTemporarySettle,
+    setThreadTemporary,
     unsettleThread,
     snoozeThread,
     unsnoozeThread,

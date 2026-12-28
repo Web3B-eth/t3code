@@ -108,3 +108,7 @@ export const UserInputAttachmentAnswerPayload = Schema.Struct({
   attachmentsByQuestionId: UserInputAttachments,
 });
 export type UserInputAttachmentAnswerPayload = typeof UserInputAttachmentAnswerPayload.Type;
+
+/** "default": threads a user starts are temporary unless they say otherwise. */
+export const TemporaryThreadSupport = Schema.Literals(["optional", "default"]);
+export type TemporaryThreadSupport = typeof TemporaryThreadSupport.Type;

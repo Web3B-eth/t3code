@@ -27,7 +27,7 @@ import {
 import { EditorId, FileManagerRevealKind, RemoteOpenTarget } from "./editor.ts";
 import { ManagedPolicySummary } from "./managedPolicy.ts";
 import { ModelCapabilities, ModelCapabilityProfiles, ProviderOptionDescriptor } from "./model.ts";
-import { RuntimeMode } from "./providerPolicy.ts";
+import { RuntimeMode, TemporaryThreadSupport } from "./providerPolicy.ts";
 import { HostPressure } from "./resourceTelemetry.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import {
@@ -304,6 +304,7 @@ export const ServerProvider = Schema.Struct({
   reportsContextWindow: Schema.optional(Schema.Boolean),
   supportedRuntimeModes: Schema.optional(ForwardCompatibleArray(RuntimeMode)),
   supportsConversationRollback: Schema.optional(Schema.Boolean),
+  temporaryThreads: Schema.optional(TemporaryThreadSupport),
   supportsTextGeneration: Schema.optional(Schema.Boolean),
   /** Its text generation can read a checkout, which review guides need. */
   investigatesCheckout: Schema.optional(Schema.Boolean),

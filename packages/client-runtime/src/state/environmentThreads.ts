@@ -352,7 +352,11 @@ export const saveLatestThreadPage = Effect.fn("EnvironmentThreads.saveLatestThre
   );
   if (result._tag !== "present" || result.history === undefined) return;
   const history = historyMetaFromSnapshot({ ...result.snapshot, ...result.history });
-  if (!shouldPersistThread(result.snapshot.projection, history)) return;
+  if (
+    result.snapshot.projection.thread.temporary === true ||
+    !shouldPersistThread(result.snapshot.projection, history)
+  )
+    return;
   yield* services.cache.saveThreadIfNewer(
     supervisor.target.environmentId,
     snapshotToPersist(
@@ -513,7 +517,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       )
     )
       return;
-    yield* cache.saveThread(environmentId, snapshot).pipe(
+    // A temporary thread can be deleted while no client has it open to clear a copy, so it never
+    // gets one. One that was kept for a while loses the copy it gained.
+    const save =
+      snapshot.projection.thread.temporary === true
+        ? cache.removeThread(environmentId, threadId)
+        : cache.saveThread(environmentId, snapshot);
+    yield* save.pipe(
       Effect.tap(() =>
         isEnvironmentRegistered.pipe(
           Effect.map((registered) => {

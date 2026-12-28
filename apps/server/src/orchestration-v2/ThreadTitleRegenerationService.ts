@@ -29,6 +29,7 @@ import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import type { OrchestratorV2Error } from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import { forkInheritedRunOrdinals, ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
+import * as TemporaryThreadStorage from "./TemporaryThreadStorage.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
 import { formatThreadTitleContext } from "@t3tools/provider-core/server/threadTitleContext";
@@ -83,6 +84,7 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectStore.ProjectStoreV2;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const textGeneration = yield* TextGeneration.TextGeneration;
+  const temporaryStorage = yield* TemporaryThreadStorage.TemporaryThreadStorage;
   const fileSystem = yield* FileSystem.FileSystem;
 
   const complete = (input: {
@@ -230,7 +232,11 @@ const make = Effect.gen(function* () {
         ...(input.kind.type === "regenerate" ? { previousTitle: projection.thread.title } : {}),
         ...(inherited === undefined ? {} : { forkSource: inherited }),
         instructions: settings.threadTitleInstructions,
-        modelSelection: settings.textGenerationModelSelection,
+        modelSelection: TemporaryThreadStorage.textModelFor(
+          projection.thread,
+          settings.textGenerationModelSelection,
+        ),
+        isolatedStorageDir: yield* temporaryStorage.directoryFor(projection.thread),
         projectId: projection.thread.projectId,
       });
       if (result.declined) {

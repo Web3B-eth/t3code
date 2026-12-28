@@ -251,6 +251,12 @@ interface EarlyShellLoad {
   readonly session: Ref.Ref<RpcSession | undefined>;
 }
 
+/** Can be deleted while this client is closed, so nothing of it is saved here. */
+const isTemporary = (thread: OrchestrationV2ThreadShell) => thread.temporary === true;
+
+const shellThreads = (shell: OrchestrationV2ShellSnapshot | undefined) =>
+  shell === undefined ? [] : [...shell.threads, ...shell.archivedThreads];
+
 interface LiveShell {
   readonly snapshot: OrchestrationV2ShellSnapshot;
   // Read together with the rows, so a save never pairs them with another snapshot's origin.
@@ -342,7 +348,31 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         lastPersisted = latest.value;
         return;
       }
-      const saved = yield* cache.saveShell(environmentId, snapshot, origin).pipe(
+      const rows = shellThreads(snapshot);
+      const temporary = rows.filter(isTemporary);
+      const present = new Set(rows.map(({ id }) => id));
+      const before = shellThreads(lastPersisted?.snapshot ?? Option.getOrUndefined(cachedSnapshot));
+      const wasTemporary = new Set(before.filter(isTemporary).map(({ id }) => id));
+      // While a thread is kept, a copy of its messages is saved, whether or not it is open here.
+      const outdated = [
+        ...temporary.filter(({ id }) => !wasTemporary.has(id)),
+        ...before.filter((thread) => thread.temporary !== undefined && !present.has(thread.id)),
+      ];
+      const saved = yield* Effect.forEach(
+        outdated,
+        ({ id }) => cache.removeThread(environmentId, id),
+        { discard: true },
+      ).pipe(
+        Effect.andThen(
+          temporary.length === 0
+            ? cache.saveShell(environmentId, snapshot, origin)
+            : // Without an origin, the next start loads all rows and so gets the left out ones back.
+              cache.saveShell(environmentId, {
+                ...snapshot,
+                threads: snapshot.threads.filter((thread) => !isTemporary(thread)),
+                archivedThreads: snapshot.archivedThreads.filter((thread) => !isTemporary(thread)),
+              }),
+        ),
         Effect.as(true),
         Effect.catch((error) =>
           Effect.logWarning("Could not persist environment shell cache.").pipe(

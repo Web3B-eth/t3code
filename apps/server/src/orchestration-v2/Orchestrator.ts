@@ -77,7 +77,7 @@ import {
   WORKSPACE_MISSING_ERROR_CODE,
 } from "@t3tools/contracts/orchestrationV2";
 import { orchestratorMcpQuestionBlocksSend } from "@t3tools/contracts/orchestratorMcp";
-import { ProviderInstanceId, type ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   ProviderInteractionMode,
   isRuntimeModeAbove,
@@ -823,6 +823,25 @@ export function threadHasUnfinishedWork(records: {
   );
 }
 
+/** Only a provider that can keep a thread's history in a folder of its own can run a temporary one. */
+export class TemporaryThreadUnsupportedError extends Schema.TaggedError<TemporaryThreadUnsupportedError>()(
+  "TemporaryThreadUnsupportedError",
+  { driver: ProviderDriverKind, instanceId: ProviderInstanceId },
+) {
+  override get message(): string {
+    return `This thread is temporary, and ${this.instanceId} would keep a copy of it that T3 Code cannot delete. Use a provider that supports temporary threads, or choose Keep thread first.`;
+  }
+}
+
+/** Side chats and subagents end with their parent, so settling one alone keeps it. */
+const settlementDeletes = (thread: OrchestrationV2AppThread | null) =>
+  thread?.temporary === true &&
+  thread.lineage.relationshipToParent !== "subagent" &&
+  thread.lineage.sideChat !== true;
+
+const temporaryUnsupported = (adapter: ProviderAdapter.ProviderAdapter["Service"]) =>
+  new TemporaryThreadUnsupportedError({ driver: adapter.driver, instanceId: adapter.instanceId });
+
 function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
   switch (command.type) {
     case "thread.create":
@@ -840,6 +859,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.snooze":
     case "thread.unsnooze":
     case "thread.auto-settle.set":
+    case "thread.temporary.set":
     case "thread.pin":
     case "thread.unpin":
     case "thread.pin.reorder":
@@ -2166,25 +2186,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
 
-  const providerSessionIdFor = (input: {
+  const providerSessionIdFor = Effect.fn("Orchestrator.providerSessionIdFor")(function* (input: {
     readonly adapter: ProviderAdapter.ProviderAdapter["Service"];
     readonly providerInstanceId: ProviderInstanceId;
-    readonly threadId: ThreadId;
-  }) =>
-    input.adapter.getCapabilities().pipe(
-      Effect.flatMap((capabilities) =>
-        capabilities.sessions.supportsMultipleProviderThreadsPerSession
-          ? Effect.succeed(
-              idAllocator.derive.providerSession({
-                providerInstanceId: input.providerInstanceId,
-              }),
-            )
-          : idAllocator.allocate.providerSession({
-              providerInstanceId: input.providerInstanceId,
-              threadId: input.threadId,
-            }),
-      ),
-    );
+    readonly thread: OrchestrationV2AppThread;
+  }) {
+    const { sessions } = yield* input.adapter.getCapabilities();
+    const { thread, providerInstanceId } = input;
+    const isolated = thread.temporary !== undefined && sessions.temporaryThreads !== undefined;
+    // Every new session passes here, so no path can start one that outlives the thread.
+    if (thread.temporary === true && !isolated) return yield* temporaryUnsupported(input.adapter);
+    return sessions.supportsMultipleProviderThreadsPerSession
+      ? idAllocator.derive.providerSession({
+          providerInstanceId,
+          ...(isolated ? { isolatedRootThreadId: thread.lineage.rootThreadId } : {}),
+        })
+      : yield* idAllocator.allocate.providerSession({ providerInstanceId, threadId: thread.id });
+  });
 
   const makeEvent =
     /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
@@ -3715,7 +3733,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             providerSessionIdFor({
               adapter,
               providerInstanceId: queuedRun.providerInstanceId,
-              threadId,
+              thread: projection.thread,
             }),
           ),
           Effect.mapError(
@@ -5040,6 +5058,39 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       nativeThreadId: ref.nativeId,
     });
 
+  const startsTemporary = Effect.fn("Orchestrator.startsTemporary")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "thread.create" }>,
+  ) {
+    // What a temporary thread's agent hands to a new thread stays as private as the thread itself.
+    const required =
+      command.temporary === true ||
+      (command.launchedFrom !== undefined &&
+        (yield* findThread(command.launchedFrom.threadId))?.temporary === true);
+    // The default is for threads a person starts to work in.
+    const mayDefault =
+      command.temporary === undefined &&
+      command.createdBy === "user" &&
+      command.launchedFrom === undefined &&
+      command.delegatedFrom === undefined &&
+      command.linkOrigin === undefined &&
+      command.workflowRun === undefined &&
+      command.importedNativeThread === undefined;
+    const { instanceId } = command.modelSelection;
+    if (required) {
+      const adapter = yield* providerAdapters.get(instanceId);
+      const { sessions } = yield* adapter.getCapabilities();
+      if (sessions.temporaryThreads === undefined) return yield* temporaryUnsupported(adapter);
+      return true;
+    }
+    if (!mayDefault) return false;
+    // A provider that cannot answer now still gets its thread; its first run reports the problem.
+    return yield* providerAdapters.get(instanceId).pipe(
+      Effect.flatMap((adapter) => adapter.getCapabilities()),
+      Effect.map(({ sessions }) => sessions.temporaryThreads === "default"),
+      Effect.orElseSucceed(() => false),
+    );
+  });
+
   const dispatchThreadCreate = Effect.fn("orchestrationV2.dispatch.threadCreate")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "thread.create" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -5068,6 +5119,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled
         ? command.group
         : undefined;
+    const temporary = yield* startsTemporary(command).pipe(mapDispatchError(command));
     const thread: OrchestrationV2AppThread = {
       createdBy: command.createdBy,
       creationSource: command.creationSource,
@@ -5083,6 +5135,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       worktreePath: command.worktreePath,
       ...(command.toolOverrides === undefined ? {} : { toolOverrides: command.toolOverrides }),
       ...(group === undefined ? {} : { group }),
+      ...(temporary ? { temporary: true } : {}),
       activeProviderThreadId: null,
       pullRequests:
         command.reviewPullRequest === undefined
@@ -5467,6 +5520,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.snooze"
           | "thread.unsnooze"
           | "thread.auto-settle.set"
+          | "thread.temporary.set"
           | "thread.pin"
           | "thread.unpin"
           | "thread.pin.reorder"
@@ -5678,6 +5732,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.type === "thread.snooze" ||
         command.type === "thread.unsnooze" ||
         command.type === "thread.auto-settle.set" ||
+        command.type === "thread.temporary.set" ||
         command.type === "thread.pin" ||
         command.type === "thread.unpin" ||
         command.type === "thread.pin.reorder" ||
@@ -5968,8 +6023,49 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .pipe(mapDispatchError(command))
       : null;
     let providerSwitchPlan = null;
+    if (command.type === "thread.temporary.set") {
+      const reject = (cause: string) =>
+        new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause,
+        });
+      if (thread.temporary === undefined) {
+        return yield* reject("Only a thread that started as temporary can be temporary.");
+      }
+      if (command.enabled) {
+        if (thread.handoff != null) {
+          return yield* reject("A thread that was moved to another machine cannot be temporary.");
+        }
+        // Settling is what deletes it, and a settled thread has that behind it.
+        if (thread.settledOverride === "settled") {
+          return yield* reject("Un-settle this thread before you make it temporary again.");
+        }
+        // While it was kept, another provider may have stored a copy that deletion leaves behind.
+        const { providerThreads } = yield* projectionStore
+          .getThreadRecords(command.threadId, ["providerThreads"])
+          .pipe(mapDispatchError(command));
+        const instanceIds = new Set([
+          thread.modelSelection.instanceId,
+          ...providerThreads.map((providerThread) => providerThread.providerInstanceId),
+        ]);
+        for (const instanceId of instanceIds) {
+          yield* providerAdapters.get(instanceId).pipe(
+            Effect.flatMap((adapter) =>
+              adapter.getCapabilities().pipe(
+                Effect.filterOrFail(
+                  ({ sessions }) => sessions.temporaryThreads !== undefined,
+                  () => temporaryUnsupported(adapter),
+                ),
+              ),
+            ),
+            mapDispatchError(command),
+          );
+        }
+      }
+    }
     if (command.type === "thread.model-selection.set" || command.type === "provider.switch") {
-      yield* providerAdapters.get(command.modelSelection.instanceId).pipe(
+      const target = yield* providerAdapters.get(command.modelSelection.instanceId).pipe(
         Effect.mapError(
           (cause) =>
             new OrchestratorProviderAdapterError({
@@ -5979,6 +6075,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             }),
         ),
       );
+      if (
+        thread.temporary === true &&
+        (yield* target.getCapabilities().pipe(mapDispatchError(command))).sessions
+          .temporaryThreads === undefined
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: temporaryUnsupported(target),
+        });
+      }
       const plan = yield* providerSwitchService
         .plan({
           projection: providerContext!,
@@ -6319,6 +6426,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             updatedAt: unchanged ? thread.updatedAt : now,
           };
         }
+        case "thread.temporary.set":
+          return { ...thread, temporary: command.enabled, updatedAt: now };
         case "thread.pin": {
           const alreadyPinned = thread.pinnedAt != null;
           const promotes = thread.settledOverride === "settled" || thread.snoozedUntil != null;
@@ -6897,6 +7006,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return "thread.unsnoozed" as const;
         case "thread.auto-settle.set":
           return "thread.auto-settle-set" as const;
+        // Older clients decode this event, which carries the whole thread.
+        case "thread.temporary.set":
+          return "thread.metadata-updated" as const;
         case "thread.pin":
           return "thread.pinned" as const;
         case "thread.unpin":
@@ -8330,7 +8442,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           providerSessionIdFor({
             adapter: targetAdapter,
             providerInstanceId: input.modelSelection.instanceId,
-            threadId: input.command.threadId,
+            thread: input.projection.thread,
           }),
         ));
       const targetProviderThreadBase: OrchestrationV2ProviderThread =
@@ -10383,7 +10495,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           providerSessionIdFor({
             adapter,
             providerInstanceId: modelSelection.instanceId,
-            threadId: command.threadId,
+            thread: projection.thread,
           }),
         ));
       const providerThreadId =
@@ -10834,7 +10946,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerSessionIdFor({
           adapter,
           providerInstanceId: modelSelection.instanceId,
-          threadId: command.threadId,
+          thread: projection.thread,
         }),
       ));
     const existingProviderSession = projection.providerSessions.find(
@@ -12468,6 +12580,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
       }
       const next = command.handoff?.state ?? null;
+      if (thread.temporary === true && (next === "pending" || next === "departing")) {
+        return yield* reject(
+          "A temporary thread cannot move to another machine, which would keep a copy. Choose Keep thread first.",
+        );
+      }
       if (next === "departing" && projection.runs.length > 0) {
         return yield* reject("A thread moves only while no turn runs or waits on it.");
       }
@@ -19161,6 +19278,99 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
       | undefined;
     let updateDelegatedCompletionOnlyRunId: RunId | undefined;
+    // Plans the deletion of the thread and of every thread the dispatch wrapper locked with it.
+    const deleteThreads = Effect.fn("Orchestrator.deleteThreads")(function* (
+      deletion: Extract<OrchestrationV2Command, { readonly type: "thread.delete" }>,
+    ) {
+      const now = yield* DateTime.now;
+      const planDeletion = Effect.fn("Orchestrator.planDeletion")(function* (
+        target: typeof deletion,
+      ) {
+        const projection = yield* projectionStore
+          .getThreadRecords(
+            target.threadId,
+            [
+              "runs",
+              "attempts",
+              "nodes",
+              "providerTurns",
+              "runtimeRequests",
+              "subagents",
+              "providerSessions",
+              "providerThreads",
+            ],
+            // The plan cancels only active runs' work, so finished runs' history stays unread.
+            { recentCommandRuns: { keepRunIds: [] }, runtimeRequestStatuses: ["pending"] },
+          )
+          .pipe(
+            Effect.mapError(
+              (cause) => new OrchestratorProjectionError({ threadId: target.threadId, cause }),
+            ),
+          );
+        return yield* mapDispatchError(command)(
+          planThreadDeletion({
+            command: target,
+            projection,
+            attachmentIds: yield* projectionStore
+              .getThreadAttachmentIds(target.threadId)
+              .pipe(mapDispatchError(command)),
+            now,
+            idAllocator,
+          }),
+        );
+      });
+      // The dispatch wrapper holds each cascaded thread's lock, so none can commit after this plan.
+      const plans = [
+        yield* planDeletion(deletion),
+        ...(yield* Effect.forEach(cascadeIds, (threadId) =>
+          planDeletion({
+            ...deletion,
+            commandId: CommandId.make(`${deletion.commandId}:cascade:${threadId}`),
+            threadId,
+          }),
+        )),
+      ];
+      return {
+        events: plans.flatMap((plan) => plan.events),
+        effects: plans.flatMap((plan) => plan.effects),
+        // A continuation would hold off the purge, and a late title would bring text back.
+        // A start still opening its session would attach it after the detach above ran.
+        cancelUnsettledEffects: {
+          threadIds: [deletion.threadId, ...cascadeIds],
+          effectTypes: [
+            "provider-runtime.continue",
+            "thread-title.generate",
+            "provider-turn.start",
+            "provider-turn.restart",
+            "provider-thread.rollback",
+          ] satisfies ReadonlyArray<OrchestrationEffectRequestV2["type"]>,
+          reason: "Thread deleted.",
+        },
+      };
+    });
+    // Settling a temporary thread deletes it. The settle ran first for its refusals; its events and
+    // effects are dropped, because the deletion covers them.
+    const deleteForSettlement = Effect.fn("Orchestrator.deleteForSettlement")(function* (
+      settlement: Pick<OrchestrationV2Command, "commandId"> & { readonly threadId: ThreadId },
+    ) {
+      for (const threadId of cascadeIds) {
+        const work = yield* projectionStore
+          .getThreadRecords(threadId, ["runs", "runtimeRequests"], UNFINISHED_WORK_RECORD_FILTER)
+          .pipe(mapDispatchError(command));
+        if (!threadHasUnfinishedWork(work)) continue;
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause:
+            "This temporary thread has a side chat or subagent that is still working, and settling would delete it. Wait for it to finish or stop it, then settle.",
+        });
+      }
+      return yield* deleteThreads({
+        type: "thread.delete",
+        commandId: settlement.commandId,
+        threadId: settlement.threadId,
+      });
+    });
     switch (command.type) {
       case "thread.create": {
         yield* dispatchThreadCreate(command, events);
@@ -19313,46 +19523,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           effects,
           "auto-settle",
         );
+        if (settlementDeletes(thread)) return yield* deleteForSettlement(command);
         break;
       }
       case "thread.delete": {
-        const now = yield* DateTime.now;
-        const planDeletion = Effect.fn("Orchestrator.planDeletion")(function* (
-          deletion: typeof command,
-        ) {
-          const projection = yield* projectionStore
-            .getThreadRecords(
-              deletion.threadId,
-              [
-                "runs",
-                "attempts",
-                "nodes",
-                "providerTurns",
-                "runtimeRequests",
-                "subagents",
-                "providerSessions",
-                "providerThreads",
-              ],
-              // The plan cancels only active runs' work, so finished runs' history stays unread.
-              { recentCommandRuns: { keepRunIds: [] }, runtimeRequestStatuses: ["pending"] },
-            )
-            .pipe(
-              Effect.mapError(
-                (cause) => new OrchestratorProjectionError({ threadId: deletion.threadId, cause }),
-              ),
-            );
-          return yield* mapDispatchError(command)(
-            planThreadDeletion({
-              command: deletion,
-              projection,
-              attachmentIds: yield* projectionStore
-                .getThreadAttachmentIds(deletion.threadId)
-                .pipe(mapDispatchError(command)),
-              now,
-              idAllocator,
-            }),
-          );
-        });
         // Checked under the thread lock: a message sent since the client looked keeps the thread.
         if (command.onlyIfUnused === true) {
           const [runs, messages] = yield* Effect.all([
@@ -19367,34 +19541,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             return { events: [], effects: [] };
           }
         }
-        // The dispatch wrapper holds each cascaded thread's lock, so none can commit after this plan.
-        const plans = [
-          yield* planDeletion(command),
-          ...(yield* Effect.forEach(cascadeIds, (threadId) =>
-            planDeletion({
-              ...command,
-              commandId: CommandId.make(`${command.commandId}:cascade:${threadId}`),
-              threadId,
-            }),
-          )),
-        ];
-        return {
-          events: plans.flatMap((plan) => plan.events),
-          effects: plans.flatMap((plan) => plan.effects),
-          // A continuation would hold off the purge, and a late title would bring text back.
-          // A start still opening its session would attach it after the detach above ran.
-          cancelUnsettledEffects: {
-            threadIds: [command.threadId, ...cascadeIds],
-            effectTypes: [
-              "provider-runtime.continue",
-              "thread-title.generate",
-              "provider-turn.start",
-              "provider-turn.restart",
-              "provider-thread.rollback",
-            ],
-            reason: "Thread deleted.",
-          },
-        };
+        return yield* deleteThreads(command);
       }
       case "thread.archive":
       case "thread.unarchive": {
@@ -19426,10 +19573,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       }
       case "thread.settle":
+        yield* dispatchThreadMutation(command, events, effects);
+        if (settlementDeletes(yield* findThread(command.threadId))) {
+          return yield* deleteForSettlement(command);
+        }
+        break;
       case "thread.unsettle":
       case "thread.snooze":
       case "thread.unsnooze":
       case "thread.auto-settle.set":
+      case "thread.temporary.set":
       case "thread.pin":
       case "thread.unpin":
       case "thread.pin.reorder":
@@ -20372,12 +20525,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const dispatchCascade = (
     command: Extract<
       DispatchCommand,
-      { readonly type: "thread.delete" | "thread.archive" | "thread.unarchive" }
+      {
+        readonly type:
+          | "thread.delete"
+          | "thread.archive"
+          | "thread.unarchive"
+          | "thread.settle"
+          | "thread.auto-settle";
+      }
     >,
   ) =>
-    (command.type === "thread.delete"
-      ? liveDeletionCascadeIds(command.threadId)
-      : liveSideChatIds(command.threadId)
+    (command.type === "thread.archive" || command.type === "thread.unarchive"
+      ? liveSideChatIds(command.threadId)
+      : liveDeletionCascadeIds(command.threadId)
     ).pipe(
       Effect.flatMap((cascadeIds) =>
         // reduceRight takes the first id's lock first, so ancestors lock before descendants.
@@ -20443,6 +20603,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return yield* command.type === "thread.delete"
         ? threadDispatch.withDeletionLock(cascade)
         : cascade;
+    }
+    // Settling can delete the thread, so it takes a deletion's locks. The field is never added after
+    // creation, so a thread read without it stays out of this.
+    if (
+      (command.type === "thread.settle" || command.type === "thread.auto-settle") &&
+      (yield* findThread(command.threadId))?.temporary !== undefined
+    ) {
+      return yield* threadDispatch.withDeletionLock(
+        threadDispatch.withLock(command.threadId, dispatchCascade(command)),
+      );
     }
     // Taken before the lineage read, so a message whose read yields keeps its
     // place ahead of later messages to the same thread.
