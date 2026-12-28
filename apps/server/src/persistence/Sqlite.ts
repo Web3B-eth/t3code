@@ -20,6 +20,7 @@ import {
 import { missingDatabaseError } from "./databaseMigrationHead.ts";
 import { initializeV2Database } from "./initializeV2Database.ts";
 import * as ServerConfig from "../config.ts";
+import { keepTemporaryThreadsOutOfSearch } from "../orchestration-v2/messageSearchIndex.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 
 export const WAL_SIZE_LIMIT_BYTES = 128 * 1024 * 1024;
@@ -135,6 +136,7 @@ const makeLayerSetup = <E, R>(
           yield* sql`PRAGMA temp_store = FILE;`;
           yield* migrate;
         }
+        yield* keepTemporaryThreadsOutOfSearch(sql);
         yield* sql`PRAGMA temp_store = MEMORY;`;
         // Collecting stats scans every page, and stale small-table stats cause scans after growth; use indexes by default.
         // Connections cache stats; reload after deleting them.

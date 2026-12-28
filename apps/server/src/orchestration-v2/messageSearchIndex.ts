@@ -566,6 +566,25 @@ export const recreateMessageSearchTriggers = Effect.fn("MessageSearchIndex.recre
 );
 
 /**
+ * Makes triggers from a build without temporary threads skip them. The fork runs this at every start
+ * instead of as a migration, because upstream would use the same number for a change of its own.
+ */
+export const keepTemporaryThreadsOutOfSearch = Effect.fn(
+  "MessageSearchIndex.keepTemporaryThreadsOut",
+)(function* (sql: SqlClient.SqlClient) {
+  const outdated = yield* sql`
+    SELECT 1 FROM sqlite_schema
+    WHERE type = 'trigger'
+      AND name IN (
+        'orchestration_v2_message_search_thread_exclude',
+        'orchestration_v2_message_cjk_search_thread_exclude'
+      )
+      AND instr(sql, '$.temporary') = 0
+  `;
+  if (outdated.length > 0) yield* sql.withTransaction(recreateMessageSearchTriggers(sql));
+});
+
+/**
  * Refills the search indexes from the messages table. They are keyed by
  * message rowid, so anything that may renumber or copy rows (VACUUM, a dev
  * database copy) rebuilds them instead of trusting them. Databases from before
