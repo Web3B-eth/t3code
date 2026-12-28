@@ -254,6 +254,9 @@ interface EarlyShellLoad {
 /** Can be deleted while this client is closed, so nothing of it is saved here. */
 const isTemporary = (thread: OrchestrationV2ThreadShell) => thread.temporary === true;
 
+const shellThreads = (shell: OrchestrationV2ShellSnapshot | undefined) =>
+  shell === undefined ? [] : [...shell.threads, ...shell.archivedThreads];
+
 interface LiveShell {
   readonly snapshot: OrchestrationV2ShellSnapshot;
   // Read together with the rows, so a save never pairs them with another snapshot's origin.
@@ -345,16 +348,18 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         lastPersisted = latest.value;
         return;
       }
-      const temporary = [...snapshot.threads, ...snapshot.archivedThreads].filter(isTemporary);
-      // One that was kept for a while left a copy of its messages, whether or not it is open here.
-      const known = lastPersisted?.snapshot;
-      const wasTemporary = new Set(
-        [...(known?.threads ?? []), ...(known?.archivedThreads ?? [])]
-          .filter(isTemporary)
-          .map(({ id }) => id),
-      );
+      const rows = shellThreads(snapshot);
+      const temporary = rows.filter(isTemporary);
+      const present = new Set(rows.map(({ id }) => id));
+      const before = shellThreads(lastPersisted?.snapshot ?? Option.getOrUndefined(cachedSnapshot));
+      const wasTemporary = new Set(before.filter(isTemporary).map(({ id }) => id));
+      // While a thread is kept, a copy of its messages is saved, whether or not it is open here.
+      const outdated = [
+        ...temporary.filter(({ id }) => !wasTemporary.has(id)),
+        ...before.filter((thread) => thread.temporary !== undefined && !present.has(thread.id)),
+      ];
       const saved = yield* Effect.forEach(
-        temporary.filter(({ id }) => !wasTemporary.has(id)),
+        outdated,
         ({ id }) => cache.removeThread(environmentId, id),
         { discard: true },
       ).pipe(

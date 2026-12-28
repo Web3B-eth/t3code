@@ -245,6 +245,39 @@ describe("Spec: Environment Shell Synchronization", () => {
     );
   });
 
+  it.effect("drops the messages of a kept thread that was deleted between two saves", () => {
+    const box = Shell.box("env-shell-kept-deleted");
+    const kept = { ...v2ThreadShell, id: ThreadId.make("private"), temporary: false };
+    const keyOf = (id: ThreadId) => `${box.environmentId}::${id}`;
+    return Story.make({
+      name: "shell-kept-thread-deleted",
+      hosts: [box],
+      // Both were open here.
+      seedStorage: (storage) => {
+        storage.threadCache.set(keyOf(v2ThreadShell.id), {} as never);
+        storage.threadCache.set(keyOf(kept.id), {} as never);
+      },
+    })(
+      Shell.setClock(NOW),
+      Shell.open(box, { http: "snapshot" }),
+      Shell.acceptSub(box),
+      Shell.push(
+        box,
+        Shell.snapshot(HTTP_SEQUENCE + 1, { threads: [v2ThreadShell, kept] }),
+        Shell.synced(),
+      ),
+      Shell.expectLive(box, { sequence: HTTP_SEQUENCE + 1 }),
+      Story.advance("10 seconds"),
+      // Made temporary and settled since then, so no save saw it as temporary.
+      Shell.push(box, Shell.snapshot(HTTP_SEQUENCE + 2, { threads: [v2ThreadShell] })),
+      Shell.expectLive(box, { sequence: HTTP_SEQUENCE + 2 }),
+      Story.advance("10 seconds"),
+      Shell.expectState(box, "only its messages are gone", (_current, { storage }) => {
+        expect([...storage.threadCache.keys()]).toEqual([keyOf(v2ThreadShell.id)]);
+      }),
+    );
+  });
+
   it.effect("publishes only meaningful status transitions across reconnects", () => {
     const box = Shell.box("env-shell-status");
     return Story.make({ name: "shell-status-transitions", hosts: [box] })(
