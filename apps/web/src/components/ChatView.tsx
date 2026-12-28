@@ -30,6 +30,7 @@ import {
 import { usePullRequestDraftThread } from "./chat/usePullRequestDraftThread";
 import { usePullRequestLinking } from "../hooks/usePullRequestLinking";
 import { environmentFileUploadLimit } from "./chat/composerAttachmentFiles";
+import { TemporaryContinuationDialog } from "./chat/TemporaryContinuationDialog";
 import { useComposerSelection } from "./chat/useComposerSelection";
 import { useComposerFocus } from "./chat/useComposerFocus";
 import { useProjectCloneBanner } from "./chat/useProjectCloneBanner";
@@ -154,6 +155,7 @@ import {
   workflowOpeningParentThreadId,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import {
+  canForkFromRun,
   getUserQueuedThreadRuns,
   hasPendingMergeBack,
   threadCanSteer,
@@ -3611,6 +3613,14 @@ export default function ChatView(props: ChatViewProps) {
       toastManager.add({ type: "info", title: messages(FORK_UNAVAILABLE) });
     else if (consumeCommand()) await onForkFromRunStable(target);
   });
+  const [handoff, setHandoff] = useState<{
+    key: string;
+    selection: ModelSelection;
+    stay: () => void;
+  } | null>(null);
+  if (handoff && handoff.key !== routeThreadKey) setHandoff(null);
+  // A completed planning run can end with a proposed plan and no assistant message.
+  const continuationRun = serverProjection?.runs.find((run) => run.id === serverLatestRun?.runId);
   const onForkLatest = forkTarget ? forkLatest : undefined;
   const onCompactContext = () => {
     if (compactDisabled) return;
@@ -3625,6 +3635,19 @@ export default function ChatView(props: ChatViewProps) {
     onStartFromOriginChange,
     openProviderSetupStable,
   } = useComposerSelection({
+    offerTemporaryContinuation: (selection, stay) => {
+      if (
+        embedded ||
+        serverProjection?.thread.lineage.sideChat ||
+        continuationRun?.providerInstanceId === selection.instanceId
+      ) {
+        stay();
+        return;
+      }
+      const composer = composerRef.current;
+      if (composer?.isModelPickerOpen()) composer.toggleModelPicker();
+      setHandoff({ key: routeThreadKey, selection, stay });
+    },
     environmentId,
     composerDraftTarget,
     draftThread,
@@ -4234,6 +4257,38 @@ export default function ChatView(props: ChatViewProps) {
       ref={setWorkspaceLayoutElement}
       className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background"
     >
+      {handoff && handoff.key === routeThreadKey ? (
+        <TemporaryContinuationDialog
+          model={
+            providerStatuses
+              .find((provider) => provider.instanceId === handoff.selection.instanceId)
+              ?.models.find((model) => model.slug === handoff.selection.model)?.name ??
+            handoff.selection.model
+          }
+          grouped={serverConfig?.settings.threadGroupsEnabled === true}
+          canContinue={Boolean(
+            forkEnabled &&
+            continuationRun &&
+            canForkFromRun(continuationRun) &&
+            latestRunSettled &&
+            continuationRun.providerInstanceId !== handoff.selection.instanceId,
+          )}
+          canCreateWorktree={Boolean(workspacePath && activeThreadBranch && canWriteSourceControl)}
+          close={() => setHandoff(null)}
+          stay={handoff.stay}
+          start={(separate) => {
+            if (continuationRun)
+              void onForkFromRunStable({
+                sourceThreadId: activeThread.id,
+                runId: continuationRun.id,
+                continuation: {
+                  modelSelection: handoff.selection,
+                  newWorktree: separate,
+                },
+              });
+          }}
+        />
+      ) : null}
       {embedded ? null : (
         <DeviceSetupDialogHost threadKey={activeThreadKey} threadRef={activeThreadRef} />
       )}

@@ -386,6 +386,66 @@ it.effect("the last thread of a family takes its folder along, and leaves no tex
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
 
+it.effect("a private continuation owns its history and cannot merge back into the planner", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const planner = { instanceId: unsupported, model: "plan" };
+    const source = yield* create("planner", { modelSelection: planner });
+    const runId = RunId.make("run:plan");
+    const now = yield* DateTime.now;
+    yield* (yield* EventSink.EventSinkV2).write({
+      events: [
+        runEvent(
+          "run:plan",
+          "run.created",
+          makeRun(source, runId, now, { providerInstanceId: unsupported, modelSelection: planner }),
+        ),
+      ],
+    });
+    const fork = ThreadId.make("private-copy");
+    const command = {
+      type: "thread.fork",
+      sourceThreadId: source,
+      targetThreadId: fork,
+      sourcePoint: { type: "run", runId },
+      createdBy: "user",
+      creationSource: "web",
+    } as const;
+    yield* orchestrator
+      .dispatch({
+        ...command,
+        commandId: nextCommandId(),
+        temporaryContinuation: { modelSelection: planner },
+      })
+      .pipe(Effect.flip);
+    const modelSelection = { instanceId: byDefault, model: "implement" };
+    yield* orchestrator.dispatch({
+      ...command,
+      commandId: nextCommandId(),
+      temporaryContinuation: { modelSelection },
+    });
+    const copy = yield* readThread(fork);
+    assert.isTrue(copy.temporary);
+    assert.equal(copy.lineage.rootThreadId, fork);
+    assert.deepEqual(copy.modelSelection, modelSelection);
+    assert.equal(copy.providerInstanceId, byDefault);
+    assert.isUndefined((yield* readThread(source)).temporary);
+    const rejection = yield* orchestrator
+      .dispatch({
+        ...command,
+        type: "thread.merge_back",
+        sourceThreadId: fork,
+        targetThreadId: source,
+        commandId: nextCommandId(),
+      })
+      .pipe(Effect.flip);
+    assert.match(String(rejection.cause), /cannot send its context back/);
+    yield* settle(fork);
+    assert.isNotNull((yield* readThread(fork)).deletedAt);
+    assert.isNull((yield* readThread(source)).deletedAt);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("the worker leaves no text of a settled thread and its fork in the database files", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;

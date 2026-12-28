@@ -1,3 +1,4 @@
+import * as Cause from "effect/Cause";
 import { msg } from "gt-i18n";
 import { translatableMessage } from "../errors/translatable.ts";
 import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
@@ -281,6 +282,10 @@ export interface RevertThreadCheckpointInput extends ThreadCommandInput {
 export type StopThreadSessionInput = ThreadCommandInput;
 
 export interface ForkThreadFromRunInput extends CommandMetadata {
+  readonly temporaryContinuation?: {
+    readonly modelSelection: ModelSelection;
+    readonly newWorktree?: boolean;
+  };
   readonly sourceThreadId: ThreadId;
   readonly targetThreadId: ThreadId;
   readonly runId: RunId;
@@ -1262,16 +1267,59 @@ export const stopThreadSession = Effect.fn("EnvironmentCommands.stopThreadSessio
 export const forkThreadFromRun = Effect.fn("EnvironmentCommands.forkThreadFromRun")(function* (
   input: ForkThreadFromRunInput,
 ) {
-  return yield* dispatch({
-    type: "thread.fork",
-    commandId: yield* allocateCommandId(input),
-    createdBy: "user",
-    creationSource: input.creationSource ?? "web",
-    sourceThreadId: input.sourceThreadId,
-    targetThreadId: input.targetThreadId,
-    sourcePoint: { type: "run", runId: input.runId },
-    ...(input.title === undefined ? {} : { title: input.title }),
-  });
+  const result = yield* resendAfterSocketLoss(
+    dispatch({
+      type: "thread.fork",
+      commandId: yield* allocateCommandId(input),
+      createdBy: "user",
+      creationSource: input.creationSource ?? "web",
+      sourceThreadId: input.sourceThreadId,
+      targetThreadId: input.targetThreadId,
+      sourcePoint: { type: "run", runId: input.runId },
+      ...(input.temporaryContinuation
+        ? { temporaryContinuation: input.temporaryContinuation }
+        : {}),
+      ...(input.title === undefined ? {} : { title: input.title }),
+    }),
+  );
+  if (input.temporaryContinuation?.newWorktree) {
+    // Provision only an accepted temporary fork. Use the normal empty-thread launcher so
+    // project command permissions, setup scripts and the first-send barrier all apply.
+    yield* Effect.gen(function* () {
+      const { thread } = yield* resendAfterSocketLoss(
+        getProjection(input.targetThreadId, { fields: [] }),
+      );
+      if (thread.temporary === true) {
+        yield* resendAfterSocketLoss(
+          request(ORCHESTRATION_V2_WS_METHODS.launchThread, {
+            commandId: yield* allocateCommandId({}),
+            creationSource: input.creationSource ?? "web",
+            threadId: thread.id,
+            reuseExistingThread: true,
+            projectId: thread.projectId,
+            title: thread.title,
+            modelSelection: thread.modelSelection,
+            runtimeMode: thread.runtimeMode,
+            interactionMode: thread.interactionMode,
+            workspaceStrategy: {
+              type: "worktree",
+              baseRef: thread.branch ?? "HEAD",
+              startFromOrigin: false,
+            },
+          }),
+        );
+      }
+    }).pipe(
+      Effect.onError((cause) =>
+        isLostTransportCause(cause) || Cause.hasInterruptsOnly(cause)
+          ? Effect.void
+          : deleteThread({ threadId: input.targetThreadId, onlyIfUnused: true }).pipe(
+              Effect.ignore,
+            ),
+      ),
+    );
+  }
+  return result;
 });
 
 /**
