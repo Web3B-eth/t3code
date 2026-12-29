@@ -127,7 +127,7 @@ interface HarnessOptions {
   readonly readFailure?: PullRequestProviderError;
   readonly readState?: PullRequestSummary["state"];
   readonly readChecksState?: PullRequestSummary["checksState"];
-  readonly readChecks?: PullRequestDetail["checks"] | "fails";
+  readonly readChecks?: PullRequestDetail["checks"] | "failed" | "unauthenticated";
   readonly snoozedUntil?: string;
 }
 
@@ -177,12 +177,12 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
     providers: [
       fakePullRequestProvider("github", {
         getChangeRequest: ({ number, repository }) =>
-          options.readChecks === undefined || options.readChecks === "fails"
+          options.readChecks === undefined || typeof options.readChecks === "string"
             ? Effect.fail(
                 new PullRequestProviderError({
                   provider: SourceControlProviderKind.make("github"),
                   operation: "getChangeRequest",
-                  reason: "failed",
+                  reason: options.readChecks === "unauthenticated" ? "unauthenticated" : "failed",
                   detail: "The host is temporarily unavailable.",
                 }),
               )
@@ -462,7 +462,15 @@ describe("PullRequestWatchService", () => {
         expect(yield* again(checks("success", "success"))).toMatchObject(told);
         expect(yield* again(checks("success", "action-required"))).toMatchObject(told);
         expect(yield* again(checks("success", "pending"))).toMatchObject(told);
-        expect(yield* again("fails")).toMatchObject(told);
+        // Azure build policies can share a name, and only the required one made the pass.
+        const sameName = checks("success", "pending").map((check) => ({ ...check, name: "test" }));
+        expect(yield* again(sameName)).toMatchObject(told);
+        // A read that fails must not lose what else the call asked for.
+        for (const failure of ["failed", "unauthenticated"] as const) {
+          const kept = yield* again(failure);
+          expect(kept).toMatchObject(told);
+          expect(kept?.requestedAt).toBeDefined();
+        }
       }),
     ),
   );

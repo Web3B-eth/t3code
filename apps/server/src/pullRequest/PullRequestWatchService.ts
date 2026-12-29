@@ -219,13 +219,18 @@ const make = Effect.gen(function* () {
       };
       runningChecks = yield* pullRequests.invalidate({ reference }).pipe(
         Effect.andThen(pullRequests.detail({ ...reference, allowStale: false })),
-        Effect.map(({ checks }) =>
-          checks
+        Effect.map(({ checks }) => {
+          // Required checks alone make a pass, and an optional one can share a name with them.
+          const required = checks.filter((check) => check.required === true);
+          return (required.length > 0 ? required : checks)
             .filter((check) => check.status === "pending" && check.placeholder !== true)
-            .map((check) => check.name),
-        ),
-        // A failed read keeps the watch as it was.
-        Effect.catchTags({ PullRequestOperationError: () => Effect.undefined }),
+            .map((check) => check.name);
+        }),
+        // A failed read keeps the watch as it was, and still takes the rest of this request.
+        Effect.catchTags({
+          PullRequestOperationError: () => Effect.undefined,
+          PullRequestUnavailableError: () => Effect.undefined,
+        }),
       );
     }
     const uuid = yield* random.uuidV4().pipe(Effect.orDie);
