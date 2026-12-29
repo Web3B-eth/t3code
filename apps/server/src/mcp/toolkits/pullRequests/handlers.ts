@@ -45,7 +45,7 @@ import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as PullRequestSyncReactor from "../../../orchestration-v2/PullRequestSyncReactor.ts";
 import {
   PULL_REQUEST_ENDED_CLOSING,
-  pullRequestWatchToldPass,
+  pullRequestWatchRerunsTold,
 } from "../../../orchestration-v2/pullRequestWatch.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
@@ -1847,12 +1847,13 @@ const make = Effect.gen(function* () {
         // Like a push, a rerun makes a watch's finished checks stale, so the thread keeps working
         // until a read sees them run, and is told their next pass even if they passed before. The
         // rerun already happened, so a failed reopen only logs.
+        const reran = checks.filter((check) => check.rerun).map((check) => check.name);
         if (
-          checks.some((check) => check.rerun) &&
+          reran.length > 0 &&
           threadPullRequestsOf(thread).some(
             ({ watch }) =>
               watch !== undefined &&
-              (watch.checksPending !== undefined || pullRequestWatchToldPass(watch)),
+              (watch.checksPending !== undefined || pullRequestWatchRerunsTold(watch, reran)),
           )
         ) {
           yield* engine
@@ -1860,7 +1861,12 @@ const make = Effect.gen(function* () {
               type: "thread.pull-request-watch.checks-reopen",
               commandId: yield* commandId("mcp-ci-rerun-checks", thread.id),
               threadId: thread.id,
-              rerun: { host: target.host, repository: target.repository, number: target.number },
+              rerun: {
+                host: target.host,
+                repository: target.repository,
+                number: target.number,
+                checks: reran,
+              },
             })
             .pipe(
               Effect.catchCause((cause) =>

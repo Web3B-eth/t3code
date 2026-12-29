@@ -684,6 +684,8 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     { rerunBy: "ci_rerun", seenRunning: false, told: 2 },
     { rerunBy: "watching again", seenRunning: true, told: 2 },
     { rerunBy: "watching again after a read saw it", seenRunning: true, told: 2 },
+    // Its result is not the pass the agent was told, so that pass is not repeated.
+    { rerunBy: "ci_rerun of a check never told", seenRunning: false, told: 1 },
     // regression: #32276
     { rerunBy: "someone else", seenRunning: true, told: 1 },
   ] as const)(
@@ -717,14 +719,14 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           branch: null,
           worktreePath: null,
         });
-        const watch = (id: string, watching: boolean, checksPending?: boolean) =>
+        const watch = (id: string, watching: boolean, runningChecks?: ReadonlyArray<string>) =>
           orchestrator.dispatch({
             type: "thread.pull-request.watch",
             commandId: CommandId.make(`pr-watch-rerun-${name}-${id}`),
             threadId,
             ...key,
             watching,
-            ...(checksPending === undefined ? {} : { checksPending }),
+            ...(runningChecks === undefined ? {} : { runningChecks }),
             link: { url: "https://github.com/pingdotgg/t3code/pull/12", source: "agent" },
           });
 
@@ -768,14 +770,14 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           ).length;
         });
 
-        yield* watch("start", true, true);
+        yield* watch("start", true);
         assert.equal(yield* passes, 0);
         status = "success";
         yield* TestClock.adjust("10 minutes");
         assert.equal(yield* passes, 1);
 
-        // Asking again with nothing running is not a request to hear the same pass twice.
-        yield* watch("idle", true, false);
+        // Asking again while only another check runs is not a request to hear the same pass twice.
+        yield* watch("idle", true, ["deploy"]);
         yield* TestClock.adjust("10 minutes");
         assert.equal(yield* passes, 1);
 
@@ -784,15 +786,15 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           yield* TestClock.adjust("10 minutes");
           assert.equal(yield* passes, 1);
         }
-        if (rerunBy === "ci_rerun") {
+        if (rerunBy === "ci_rerun" || rerunBy === "ci_rerun of a check never told") {
           yield* orchestrator.dispatch({
             type: "thread.pull-request-watch.checks-reopen",
             commandId: CommandId.make(`pr-watch-rerun-${name}-ci-rerun`),
             threadId,
-            rerun: key,
+            rerun: { ...key, checks: [rerunBy === "ci_rerun" ? "test" : "advisory"] },
           });
         } else if (rerunBy !== "someone else") {
-          yield* watch("again", true, true);
+          yield* watch("again", true, ["test"]);
         }
         // The host may not show the rerun yet, so its old answer is not the new pass.
         yield* TestClock.adjust("5 seconds");

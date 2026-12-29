@@ -14,7 +14,6 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import { pullRequestWatchRerunsPass } from "../orchestration-v2/pullRequestWatch.ts";
 import * as PullRequestService from "./PullRequestService.ts";
 import {
   namesPullRequest,
@@ -185,9 +184,7 @@ const make = Effect.gen(function* () {
     // A pending rollup has no failure yet, so any failure the first read finds is news.
     let checksPendingAtStart: boolean | undefined;
     let checksStateAtStart: PullRequestChecksState | undefined;
-    // Watching again after a pass asks for the rerun's result, but only if one is running.
-    const mayRerun = before?.watch !== undefined && pullRequestWatchRerunsPass(before.watch);
-    if (watching && (!wasWatching || mayRerun)) {
+    if (watching && !wasWatching) {
       const read = yield* pullRequests
         .summary(
           {
@@ -206,11 +203,30 @@ const make = Effect.gen(function* () {
             PullRequestOperationError: () => Effect.undefined,
           }),
         );
+      if (read?.state === "merged" || read?.state === "closed") return alreadyEnded(read.state);
       checksPendingAtStart = read === undefined ? undefined : read.checksState === "pending";
-      if (!wasWatching) {
-        if (read?.state === "merged" || read?.state === "closed") return alreadyEnded(read.state);
-        checksStateAtStart = read?.checksState ?? undefined;
-      }
+      checksStateAtStart = read?.checksState ?? undefined;
+    }
+    // Watching again after a pass asks for a rerun's result, so see which checks are running. A
+    // summary cannot tell a rerun from a check that never finished, and some hosts omit its rollup.
+    let runningChecks: ReadonlyArray<string> | undefined;
+    if (watching && before?.watch !== undefined && before.watch.passedChecks.length > 0) {
+      const reference = {
+        projectId: thread.projectId,
+        host: target.host,
+        repository: target.repository,
+        number: target.number,
+      };
+      runningChecks = yield* pullRequests.invalidate({ reference }).pipe(
+        Effect.andThen(pullRequests.detail({ ...reference, allowStale: false })),
+        Effect.map(({ checks }) =>
+          checks
+            .filter((check) => check.status === "pending" && check.placeholder !== true)
+            .map((check) => check.name),
+        ),
+        // A failed read keeps the watch as it was.
+        Effect.catchTags({ PullRequestOperationError: () => Effect.undefined }),
+      );
     }
     const uuid = yield* random.uuidV4().pipe(Effect.orDie);
     const update = Effect.gen(function* () {
@@ -242,6 +258,7 @@ const make = Effect.gen(function* () {
           ...(watching && checksPendingAtStart !== undefined
             ? { checksPending: checksPendingAtStart }
             : {}),
+          ...(watching && runningChecks !== undefined ? { runningChecks } : {}),
         })
         .pipe(
           Effect.catchCause((cause) =>

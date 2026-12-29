@@ -8,8 +8,7 @@ import {
   PULL_REQUEST_WATCH_WAKE_LIMIT,
   evaluatePullRequestWatch as evaluate,
   pullRequestWatchMessage,
-  pullRequestWatchRerunsPass,
-  pullRequestWatchToldPass,
+  pullRequestWatchRerunsTold,
 } from "./pullRequestWatch.ts";
 
 // These cases read the head once or at one moment, so the no-checks notice never comes due.
@@ -687,18 +686,34 @@ describe("evaluatePullRequestWatch", () => {
     },
   );
 
-  it("tells a rerun of passed checks from optional ones the pass left running", () => {
-    const at = (test: PullRequestCheck["status"], bot: PullRequestCheck["status"]) =>
-      detail({ checks: [{ ...check("test", test), required: true }, check("bot", bot)] });
-    const early = evaluatePullRequestWatch(watch(), at("success", "pending"), noRemarks).next;
-    assert.isTrue(pullRequestWatchToldPass(early));
-    assert.isFalse(pullRequestWatchRerunsPass(early));
-    const settled = evaluatePullRequestWatch(early, at("success", "success"), noRemarks).next;
-    assert.isTrue(pullRequestWatchRerunsPass(settled));
-    const running = evaluatePullRequestWatch(settled, at("pending", "success"), noRemarks).next;
-    assert.isTrue(pullRequestWatchRerunsPass(running));
-    const failed = evaluatePullRequestWatch(running, at("failure", "success"), noRemarks).next;
-    assert.isFalse(pullRequestWatchToldPass(failed));
+  it("a pass left optional and held checks unfinished, so those running is no rerun of it", () => {
+    const required = { ...check("test", "success"), required: true };
+    const gated = evaluatePullRequestWatch(
+      watch(),
+      detail({ checks: [required, check("bot", "pending")] }),
+      noRemarks,
+    ).next;
+    assert.isTrue(gated.passed);
+    assert.isFalse(pullRequestWatchRerunsTold(gated, ["bot"]));
+    assert.isTrue(pullRequestWatchRerunsTold(gated, ["bot", "test"]));
+    // Without required checks, a deploy waiting for approval is not part of what passed either.
+    const held = evaluatePullRequestWatch(
+      watch(),
+      detail({ checks: [check("test", "success"), check("deploy", "action-required")] }),
+      noRemarks,
+    ).next;
+    assert.isTrue(held.passed);
+    assert.isFalse(pullRequestWatchRerunsTold(held, ["deploy"]));
+    // The rerun still counts once a read has seen it running, until it fails.
+    const rerun = (status: PullRequestCheck["status"], from: typeof gated) =>
+      evaluatePullRequestWatch(
+        from,
+        detail({ checks: [{ ...required, status }, check("bot", "pending")] }),
+        noRemarks,
+      ).next;
+    const running = rerun("pending", gated);
+    assert.isTrue(pullRequestWatchRerunsTold(running, ["test"]));
+    assert.isFalse(pullRequestWatchRerunsTold(rerun("failure", running), ["test"]));
   });
 
   // regression: #23712 required checks woke the agent early and the rest finishing never did

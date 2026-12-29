@@ -129,8 +129,7 @@ import {
   combinePullRequestWatchWakes,
   extendQueuedApproval,
   pullRequestWatchChecksRunning,
-  pullRequestWatchRerunsPass,
-  pullRequestWatchToldPass,
+  pullRequestWatchRerunsTold,
   type PullRequestWatchWake,
 } from "./pullRequestWatch.ts";
 import { outputRequestProblem } from "./runOutput.ts";
@@ -6777,7 +6776,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               link.watch &&
               reran &&
               threadPullRequestKeysEqual(link, reran) &&
-              pullRequestWatchToldPass(link.watch)
+              pullRequestWatchRerunsTold(link.watch, command.rerun?.checks ?? [])
             ) {
               changed = true;
               return { ...link, watch: withoutToldPass(link.watch, DateTime.formatIso(now)) };
@@ -6844,8 +6843,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 : withUntil(
                     (existing.watch && {
                       ...(command.type === "thread.pull-request.watch" &&
-                      command.checksPending === true &&
-                      pullRequestWatchRerunsPass(existing.watch)
+                      pullRequestWatchRerunsTold(existing.watch, command.runningChecks ?? [])
                         ? withoutToldPass(existing.watch, startedAt)
                         : existing.watch),
                       requestedAt: startedAt,

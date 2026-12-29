@@ -3933,6 +3933,11 @@ export const OrchestrationV2Command = Schema.Union([
     /** Whether CI was pending with no failure yet when the watch started, so any failure is news. */
     checksPending: Schema.optional(Schema.Boolean),
     /**
+     * Checks running when the agent watched again. If it was told one of these passed, it waits on
+     * a rerun, so the next pass is news again.
+     */
+    runningChecks: Schema.optional(Schema.Array(Schema.String)),
+    /**
      * With `watching`, the start time of the link's last ended watch (null: none) when the caller
      * looked. A stopped link whose last ended watch differs was stopped since, and stays stopped.
      */
@@ -4308,8 +4313,10 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     /** A push may change the head. A CI rerun keeps it. */
     afterPush: Schema.optional(Schema.Literal(true)),
-    /** The pull request whose checks the agent reran, so its next pass is news again. */
-    rerun: Schema.optional(Schema.Struct(ThreadPullRequestKey.fields)),
+    /** What the agent reran. If it was told one of these passed, the next pass is news again. */
+    rerun: Schema.optional(
+      Schema.Struct({ ...ThreadPullRequestKey.fields, checks: Schema.Array(Schema.String) }),
+    ),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.pull-request-watch.sync"),

@@ -140,16 +140,14 @@ function isReviewAcknowledgement(
 export const pullRequestWatchChecksRunning = (watch: ThreadPullRequestWatch) =>
   watch.checksPending === true && watch.checksAwaitedSince == null;
 
-/** The agent was told the checks passed on this head, and no gate check has failed since. */
-export const pullRequestWatchToldPass = (watch: ThreadPullRequestWatch) =>
-  watch.passed || watch.passedChecks.length > 0;
-
 /**
- * Whether checks running now rerun a pass already told, rather than being the optional ones that
- * were still running when the required ones passed.
+ * Whether any of these running checks is one the agent was already told had passed. Optional or
+ * held checks that a pass left unfinished are not, so watching again cannot repeat that pass.
  */
-export const pullRequestWatchRerunsPass = (watch: ThreadPullRequestWatch) =>
-  pullRequestWatchToldPass(watch) && (!watch.passed || (watch.owedChecks ?? []).length === 0);
+export const pullRequestWatchRerunsTold = (
+  watch: ThreadPullRequestWatch,
+  running: ReadonlyArray<string>,
+) => running.some((name) => watch.passedChecks.includes(name));
 
 export function evaluatePullRequestWatch(
   watch: ThreadPullRequestWatch,
@@ -266,7 +264,7 @@ export function evaluatePullRequestWatch(
   if (checks.length > 0 && !(unread && passedNow)) {
     const gateNames = gate.map((check) => check.name);
     // A pass told on this head stays told through reruns until a gate check fails, unless the
-    // agent waits on the rerun: ci_rerun or watching again then clears what was told.
+    // agent waits on the rerun: ci_rerun, or watching again, then clears what was told.
     const told = passed && passedChecks.length === 0 ? gateNames : passedChecks;
     const gateFailed = gate.some(isFailedCheck);
     // Checks can start and finish between sweeps; a new name in the gate is news.
@@ -474,7 +472,7 @@ export function pullRequestWatchWillWake(
   }
   const owed = (watch.owedChecks ?? []).length > 0;
   const failed = watch.failedChecks.length > 0;
-  return pullRequestWatchToldPass(watch) ? owed && !failed : owed || !failed;
+  return watch.passed || watch.passedChecks.length > 0 ? owed && !failed : owed || !failed;
 }
 
 // GitHub renders these, so in a remark's prose they are presentation, not what the reviewer said.
