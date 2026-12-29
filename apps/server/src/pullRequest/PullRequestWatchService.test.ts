@@ -378,6 +378,45 @@ describe("PullRequestWatchService", () => {
     ),
   );
 
+  it.effect("watching again after a pass asks whether the checks are running again", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const again = (passed: boolean, options: HarnessOptions) =>
+          Effect.gen(function* () {
+            const watch = {
+              startedAt: "2026-08-20T00:00:00.000Z",
+              headSha: "abc123",
+              failedChecks: [],
+              passed,
+              passedChecks: passed ? ["test"] : [],
+              checksPending: false,
+              remarksThrough: "2026-08-20T00:00:00.000Z",
+              remarkIds: [],
+              conflicting: false,
+              wakes: 0,
+            };
+            const harness = yield* makeHarness({
+              ...options,
+              thread: makeThread([makeLink(3, { headBranch: "watched", watch })]),
+            });
+            const result = yield* harness.setWatching(true, { number: 3 });
+            expect(result).toMatchObject({ watching: true, wasWatching: true });
+            return (yield* harness.getThread())?.pullRequests?.[0]?.watch;
+          });
+        const rerunning = yield* again(true, { readChecksState: "pending" });
+        expect(rerunning).toMatchObject({ passed: false, passedChecks: [], headSha: "abc123" });
+        expect(rerunning?.checksPending).toBeUndefined();
+        const told = { passed: true, passedChecks: ["test"], checksPending: false };
+        expect(yield* again(true, { readChecksState: "passing" })).toMatchObject(told);
+        // A merge seen here is left to the watch, which tells how it ended.
+        expect(yield* again(true, { readState: "merged" })).toMatchObject(told);
+        expect(yield* again(false, { readChecksState: "pending" })).toMatchObject({
+          checksPending: false,
+        });
+      }),
+    ),
+  );
+
   it.effect("watches a PR linked before a repository rename on its existing link", () =>
     Effect.scoped(
       Effect.gen(function* () {

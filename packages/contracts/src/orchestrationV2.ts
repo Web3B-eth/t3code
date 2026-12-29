@@ -4308,6 +4308,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     /** A push may change the head. A CI rerun keeps it. */
     afterPush: Schema.optional(Schema.Literal(true)),
+    /** The pull request whose checks the agent reran, so its next pass is news again. */
+    rerun: Schema.optional(Schema.Struct(ThreadPullRequestKey.fields)),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.pull-request-watch.sync"),

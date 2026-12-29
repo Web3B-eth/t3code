@@ -8,6 +8,8 @@ import {
   PULL_REQUEST_WATCH_WAKE_LIMIT,
   evaluatePullRequestWatch as evaluate,
   pullRequestWatchMessage,
+  pullRequestWatchRerunsPass,
+  pullRequestWatchToldPass,
 } from "./pullRequestWatch.ts";
 
 // These cases read the head once or at one moment, so the no-checks notice never comes due.
@@ -684,6 +686,20 @@ describe("evaluatePullRequestWatch", () => {
       assert.deepEqual(evaluatePullRequestWatch(rerun.next, at("success"), noRemarks).changes, []);
     },
   );
+
+  it("tells a rerun of passed checks from optional ones the pass left running", () => {
+    const at = (test: PullRequestCheck["status"], bot: PullRequestCheck["status"]) =>
+      detail({ checks: [{ ...check("test", test), required: true }, check("bot", bot)] });
+    const early = evaluatePullRequestWatch(watch(), at("success", "pending"), noRemarks).next;
+    assert.isTrue(pullRequestWatchToldPass(early));
+    assert.isFalse(pullRequestWatchRerunsPass(early));
+    const settled = evaluatePullRequestWatch(early, at("success", "success"), noRemarks).next;
+    assert.isTrue(pullRequestWatchRerunsPass(settled));
+    const running = evaluatePullRequestWatch(settled, at("pending", "success"), noRemarks).next;
+    assert.isTrue(pullRequestWatchRerunsPass(running));
+    const failed = evaluatePullRequestWatch(running, at("failure", "success"), noRemarks).next;
+    assert.isFalse(pullRequestWatchToldPass(failed));
+  });
 
   // regression: #23712 required checks woke the agent early and the rest finishing never did
   it("wakes again when the other checks finish after the required ones passed", () => {

@@ -14,6 +14,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import { pullRequestWatchRerunsPass } from "../orchestration-v2/pullRequestWatch.ts";
 import * as PullRequestService from "./PullRequestService.ts";
 import {
   namesPullRequest,
@@ -184,7 +185,9 @@ const make = Effect.gen(function* () {
     // A pending rollup has no failure yet, so any failure the first read finds is news.
     let checksPendingAtStart: boolean | undefined;
     let checksStateAtStart: PullRequestChecksState | undefined;
-    if (watching && !wasWatching) {
+    // Watching again after a pass asks for the rerun's result, but only if one is running.
+    const mayRerun = before?.watch !== undefined && pullRequestWatchRerunsPass(before.watch);
+    if (watching && (!wasWatching || mayRerun)) {
       const read = yield* pullRequests
         .summary(
           {
@@ -203,9 +206,11 @@ const make = Effect.gen(function* () {
             PullRequestOperationError: () => Effect.undefined,
           }),
         );
-      if (read?.state === "merged" || read?.state === "closed") return alreadyEnded(read.state);
       checksPendingAtStart = read === undefined ? undefined : read.checksState === "pending";
-      checksStateAtStart = read?.checksState ?? undefined;
+      if (!wasWatching) {
+        if (read?.state === "merged" || read?.state === "closed") return alreadyEnded(read.state);
+        checksStateAtStart = read?.checksState ?? undefined;
+      }
     }
     const uuid = yield* random.uuidV4().pipe(Effect.orDie);
     const update = Effect.gen(function* () {

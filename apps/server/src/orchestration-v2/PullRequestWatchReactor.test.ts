@@ -677,6 +677,141 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     }),
   );
 
+  // A pass told once per head left an agent that reran green CI waiting for a wake that never came.
+  it.effect.each([
+    { rerunBy: "ci_rerun", seenRunning: true, told: 2 },
+    // Too quick for a read to see it running.
+    { rerunBy: "ci_rerun", seenRunning: false, told: 2 },
+    { rerunBy: "watching again", seenRunning: true, told: 2 },
+    { rerunBy: "watching again after a read saw it", seenRunning: true, told: 2 },
+    // regression: #32276
+    { rerunBy: "someone else", seenRunning: true, told: 1 },
+  ] as const)(
+    "tells a second pass on one head only to an agent waiting for it: $rerunBy, seen running: $seenRunning",
+    ({ rerunBy, seenRunning, told }) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const name = `${rerunBy.replaceAll(/\W/g, "-")}-${seenRunning}`;
+        const threadId = ThreadId.make(`runtime-pull-request-watch-rerun-${name}`);
+        const projectId = ProjectId.make(`pr-watch-rerun-project-${name}`);
+        const key = { host: "github.com", repository: "pingdotgg/t3code", number: 12 };
+        yield* seedProject({
+          projectId,
+          title: "Watch rerun",
+          workspaceRoot: "/workspace/watch-rerun",
+          defaultModelSelection: null,
+          createdAt: "2026-10-01T00:00:00.000Z",
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`pr-watch-rerun-create-${name}`),
+          threadId,
+          projectId,
+          title: "Watch rerun",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        const watch = (id: string, watching: boolean, checksPending?: boolean) =>
+          orchestrator.dispatch({
+            type: "thread.pull-request.watch",
+            commandId: CommandId.make(`pr-watch-rerun-${name}-${id}`),
+            threadId,
+            ...key,
+            watching,
+            ...(checksPending === undefined ? {} : { checksPending }),
+            link: { url: "https://github.com/pingdotgg/t3code/pull/12", source: "agent" },
+          });
+
+        let status: "pending" | "success" = "pending";
+        const host = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          layerWatchSource({
+            detail: () =>
+              Effect.sync(() => ({
+                ...watchedPullRequestDetail({
+                  projectId,
+                  number: key.number,
+                  at: "2026-10-02T12:00:00.000Z",
+                }),
+                headSha: "5a671856bb",
+                checks: ["lint", "test"].map((check) => ({
+                  name: check,
+                  status,
+                  description: null,
+                  url: null,
+                })),
+              })),
+            activity: () =>
+              Effect.succeed({
+                comments: [],
+                commentCount: 0,
+                commentsTruncated: false,
+                reviewThreads: [],
+                commits: [],
+              }),
+          }),
+        );
+        const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(Effect.provide(host));
+        const passes = Effect.gen(function* () {
+          yield* reactor.sweep;
+          yield* worker.drain();
+          const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
+          return messages.filter(
+            (message) => message.notification?.summary === "#12: checks passed",
+          ).length;
+        });
+
+        yield* watch("start", true, true);
+        assert.equal(yield* passes, 0);
+        status = "success";
+        yield* TestClock.adjust("10 minutes");
+        assert.equal(yield* passes, 1);
+
+        // Asking again with nothing running is not a request to hear the same pass twice.
+        yield* watch("idle", true, false);
+        yield* TestClock.adjust("10 minutes");
+        assert.equal(yield* passes, 1);
+
+        if (rerunBy === "watching again after a read saw it") {
+          status = "pending";
+          yield* TestClock.adjust("10 minutes");
+          assert.equal(yield* passes, 1);
+        }
+        if (rerunBy === "ci_rerun") {
+          yield* orchestrator.dispatch({
+            type: "thread.pull-request-watch.checks-reopen",
+            commandId: CommandId.make(`pr-watch-rerun-${name}-ci-rerun`),
+            threadId,
+            rerun: key,
+          });
+        } else if (rerunBy !== "someone else") {
+          yield* watch("again", true, true);
+        }
+        // The host may not show the rerun yet, so its old answer is not the new pass.
+        yield* TestClock.adjust("5 seconds");
+        assert.equal(yield* passes, 1);
+
+        if (seenRunning) {
+          status = "pending";
+          yield* TestClock.adjust("10 minutes");
+          assert.equal(yield* passes, 1);
+          status = "success";
+        }
+        yield* TestClock.adjust("10 minutes");
+        assert.equal(yield* passes, told);
+        yield* TestClock.adjust("10 minutes");
+        assert.equal(yield* passes, told);
+        yield* watch("end", false);
+      }),
+  );
+
   it.effect.each(["pending", "action-required"] as const)("recovers %s watches", (initialStatus) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
