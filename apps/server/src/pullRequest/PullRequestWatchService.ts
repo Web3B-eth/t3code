@@ -207,6 +207,32 @@ const make = Effect.gen(function* () {
       checksPendingAtStart = read === undefined ? undefined : read.checksState === "pending";
       checksStateAtStart = read?.checksState ?? undefined;
     }
+    // Watching again after a pass asks for a rerun's result, so see which checks are running. A
+    // summary cannot tell a rerun from a check that never finished, and some hosts omit its rollup.
+    let runningChecks: ReadonlyArray<string> | undefined;
+    if (watching && before?.watch !== undefined && before.watch.passedChecks.length > 0) {
+      const reference = {
+        projectId: thread.projectId,
+        host: target.host,
+        repository: target.repository,
+        number: target.number,
+      };
+      runningChecks = yield* pullRequests.invalidate({ reference }).pipe(
+        Effect.andThen(pullRequests.detail({ ...reference, allowStale: false })),
+        Effect.map(({ checks }) => {
+          // Required checks alone make a pass, and an optional one can share a name with them.
+          const required = checks.filter((check) => check.required === true);
+          return (required.length > 0 ? required : checks)
+            .filter((check) => check.status === "pending" && check.placeholder !== true)
+            .map((check) => check.name);
+        }),
+        // A failed read keeps the watch as it was, and still takes the rest of this request.
+        Effect.catchTags({
+          PullRequestOperationError: () => Effect.undefined,
+          PullRequestUnavailableError: () => Effect.undefined,
+        }),
+      );
+    }
     const uuid = yield* random.uuidV4().pipe(Effect.orDie);
     const update = Effect.gen(function* () {
       if (watching && (stoppedBy.get(callKey) ?? 0) > call) {
@@ -237,6 +263,7 @@ const make = Effect.gen(function* () {
           ...(watching && checksPendingAtStart !== undefined
             ? { checksPending: checksPendingAtStart }
             : {}),
+          ...(watching && runningChecks !== undefined ? { runningChecks } : {}),
         })
         .pipe(
           Effect.catchCause((cause) =>

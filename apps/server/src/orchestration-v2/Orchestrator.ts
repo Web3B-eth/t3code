@@ -127,8 +127,9 @@ import {
 import { isPlaceholderThreadTitle } from "./placeholderThreadTitle.ts";
 import {
   combinePullRequestWatchWakes,
-  pullRequestWatchChecksRunning,
   extendQueuedApproval,
+  pullRequestWatchChecksRunning,
+  pullRequestWatchRerunsTold,
   type PullRequestWatchWake,
 } from "./pullRequestWatch.ts";
 import { outputRequestProblem } from "./runOutput.ts";
@@ -1165,6 +1166,13 @@ const withoutChecksAnswer = (
     ...(pushedAt !== undefined && { pushedAt }),
   };
 };
+
+/** The agent waits on a rerun, so its pass is news. The grace skips a read from before it began. */
+const withoutToldPass = (watch: ThreadPullRequestWatch, now: string): ThreadPullRequestWatch => ({
+  ...withoutChecksAnswer(watch, now),
+  passed: false,
+  passedChecks: [],
+});
 
 /**
  * Links stored before a forge's key canonicalization widened (a TanStack Source companion
@@ -6761,8 +6769,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.pull-request-watch.checks-reopen": {
           const linked = threadPullRequestsOf(thread);
           const pushedAt = command.afterPush ? DateTime.formatIso(now) : undefined;
+          const reran = command.rerun && normalizeThreadPullRequestKey(command.rerun);
           let changed = false;
           const pullRequests = linked.map((link) => {
+            if (
+              link.watch &&
+              reran &&
+              threadPullRequestKeysEqual(link, reran) &&
+              pullRequestWatchRerunsTold(link.watch, command.rerun?.checks ?? [])
+            ) {
+              changed = true;
+              return { ...link, watch: withoutToldPass(link.watch, DateTime.formatIso(now)) };
+            }
             if (!link.watch || (!command.afterPush && link.watch.checksPending === undefined)) {
               return link;
             }
@@ -6823,7 +6841,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : !command.watching
                 ? undefined
                 : withUntil(
-                    (existing.watch && { ...existing.watch, requestedAt: startedAt }) ?? {
+                    (existing.watch && {
+                      ...(command.type === "thread.pull-request.watch" &&
+                      pullRequestWatchRerunsTold(existing.watch, command.runningChecks ?? [])
+                        ? withoutToldPass(existing.watch, startedAt)
+                        : existing.watch),
+                      requestedAt: startedAt,
+                    }) ?? {
                       startedAt,
                       headSha: null,
                       failedChecks: [],

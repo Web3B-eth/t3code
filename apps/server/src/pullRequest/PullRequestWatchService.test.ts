@@ -6,7 +6,7 @@ import type {
   OrchestrationV2ServerCommand as OrchestrationCommand,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { PullRequestSummary } from "@t3tools/contracts/pullRequest";
+import type { PullRequestDetail, PullRequestSummary } from "@t3tools/contracts/pullRequest";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
@@ -127,6 +127,7 @@ interface HarnessOptions {
   readonly readFailure?: PullRequestProviderError;
   readonly readState?: PullRequestSummary["state"];
   readonly readChecksState?: PullRequestSummary["checksState"];
+  readonly readChecks?: PullRequestDetail["checks"] | "failed" | "unauthenticated";
   readonly snoozedUntil?: string;
 }
 
@@ -175,6 +176,48 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
     projects: [makeProject()],
     providers: [
       fakePullRequestProvider("github", {
+        getChangeRequest: ({ number, repository }) =>
+          options.readChecks === undefined || typeof options.readChecks === "string"
+            ? Effect.fail(
+                new PullRequestProviderError({
+                  provider: SourceControlProviderKind.make("github"),
+                  operation: "getChangeRequest",
+                  reason: options.readChecks === "unauthenticated" ? "unauthenticated" : "failed",
+                  detail: "The host is temporarily unavailable.",
+                }),
+              )
+            : Effect.succeed({
+                number,
+                title: "Pull request",
+                body: "",
+                url: `https://github.com/${repository}/pull/${number}`,
+                state: "open",
+                isDraft: false,
+                headBranch: "feature",
+                baseBranch: "main",
+                headSha: "abc123",
+                author: { login: "julius", name: null, avatarUrl: null },
+                mergeability: "mergeable",
+                additions: 0,
+                deletions: 0,
+                changedFiles: 0,
+                createdAt: "2026-08-19T00:00:00.000Z",
+                updatedAt: "2026-08-20T00:00:00.000Z",
+                closedAt: null,
+                mergedAt: null,
+                reviewers: [],
+                reviewRequestLogins: [],
+                mergeCapabilities: { merge: true, squash: true, rebase: true },
+                viewerPermissions: {
+                  actions: [],
+                  comment: true,
+                  resolve: true,
+                  verdicts: [],
+                  requestReviewers: true,
+                },
+                labels: [],
+                checks: options.readChecks,
+              }),
         getChangeRequestSummary: ({ number, repository }) =>
           options.readFailure !== undefined
             ? Effect.fail(options.readFailure)
@@ -374,6 +417,60 @@ describe("PullRequestWatchService", () => {
         ]);
         const persisted = yield* harness.getThread();
         expect(persisted?.pullRequests?.find((link) => link.number === 3)?.watch).toBeUndefined();
+      }),
+    ),
+  );
+
+  it.effect("watching again after a pass waits for its rerun, and for nothing else", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const again = (readChecks: HarnessOptions["readChecks"]) =>
+          Effect.gen(function* () {
+            const watch = {
+              startedAt: "2026-08-20T00:00:00.000Z",
+              headSha: "abc123",
+              failedChecks: [],
+              passed: true,
+              passedChecks: ["test"],
+              // A deploy was still waiting when the required check passed.
+              owedChecks: ["deploy"],
+              checksPending: false,
+              remarksThrough: "2026-08-20T00:00:00.000Z",
+              remarkIds: [],
+              conflicting: false,
+              wakes: 0,
+            };
+            const harness = yield* makeHarness({
+              ...(readChecks === undefined ? {} : { readChecks }),
+              thread: makeThread([makeLink(3, { headBranch: "watched", watch })]),
+            });
+            const result = yield* harness.setWatching(true, { number: 3 });
+            expect(result).toMatchObject({ watching: true, wasWatching: true });
+            return (yield* harness.getThread())?.pullRequests?.[0]?.watch;
+          });
+        const checks = (
+          test: PullRequestDetail["checks"][number]["status"],
+          deploy: PullRequestDetail["checks"][number]["status"],
+        ): PullRequestDetail["checks"] => [
+          { name: "test", status: test, description: null, url: null, required: true },
+          { name: "deploy", status: deploy, description: null, url: null },
+        ];
+        const rerunning = yield* again(checks("pending", "action-required"));
+        expect(rerunning).toMatchObject({ passed: false, passedChecks: [], headSha: "abc123" });
+        expect(rerunning?.checksPending).toBeUndefined();
+        const told = { passed: true, passedChecks: ["test"], checksPending: false };
+        expect(yield* again(checks("success", "success"))).toMatchObject(told);
+        expect(yield* again(checks("success", "action-required"))).toMatchObject(told);
+        expect(yield* again(checks("success", "pending"))).toMatchObject(told);
+        // Azure build policies can share a name, and only the required one made the pass.
+        const sameName = checks("success", "pending").map((check) => ({ ...check, name: "test" }));
+        expect(yield* again(sameName)).toMatchObject(told);
+        // A read that fails must not lose what else the call asked for.
+        for (const failure of ["failed", "unauthenticated"] as const) {
+          const kept = yield* again(failure);
+          expect(kept).toMatchObject(told);
+          expect(kept?.requestedAt).toBeDefined();
+        }
       }),
     ),
   );
