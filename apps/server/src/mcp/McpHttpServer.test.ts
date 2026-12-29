@@ -9,7 +9,9 @@ import { PreviewTabId } from "@t3tools/contracts/preview";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { LIMITED_T3_TOOLS } from "@t3tools/provider-core/server/mcpSession";
 import * as NetService from "@t3tools/shared/Net";
+import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -1881,6 +1883,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
           .pipe(Effect.map((issued) => issued.config.authorizationHeader.slice("Bearer ".length)));
       const deferringToken = yield* issueFor("deferringToken");
       const proxyToken = yield* issueFor("proxyToken");
+      const limitedToken = yield* issueFor("limitedToken");
       const otherToken = yield* issueFor("otherToken");
       const tool = (name: string, description: string) =>
         Tool.make(name, {
@@ -1915,6 +1918,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       const OptionalToolkit = Toolkit.make(
         tool("delegate_task", "Delegates a task."),
         tool("preview_open", "Opens a browser preview."),
+        tool("ci_logs", "Reads failing check logs."),
         tool("schedule_task", "Schedules a task."),
         oversizedTool,
         smallBudgetTool,
@@ -1963,6 +1967,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
             McpToolAccess.toLayer(OptionalToolkit, {
               delegate_task: reads,
               preview_open: reads,
+              ci_logs: reads,
               schedule_task: reads,
               oversized_budget_tool: reads,
               small_budget_tool: reads,
@@ -1982,7 +1987,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         Layer.build,
       );
       const httpClient = yield* HttpClient.HttpClient;
-      const session = (token: string, exposure?: "deferred" | "deferred-proxy") =>
+      const session = (token: string, exposure?: "deferred" | "deferred-proxy" | "limited") =>
         Effect.gen(function* () {
           const headers = {
             accept: "application/json, text/event-stream",
@@ -2058,6 +2063,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       expect(yield* deferring.listed).toEqual(["delegate_task", "tool_search"]);
       expect(yield* proxying.listed).toEqual(["delegate_task", "tool_call", "tool_search"]);
       expect(yield* other.listed).toEqual([
+        "ci_logs",
         "delegate_task",
         "device_close",
         "device_list",
@@ -2072,6 +2078,21 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       expect((yield* deferring.call("schedule_task", {})).result?.structuredContent).toEqual({
         ok: true,
       });
+
+      // A limited session is also refused what it does not list, even by exact name.
+      const limited = yield* session(limitedToken, "limited");
+      expect(yield* limited.listed).toEqual(["ci_logs"]);
+      expect((yield* limited.call("ci_logs", {})).result?.structuredContent).toEqual({ ok: true });
+      for (const [name, args] of [
+        ["delegate_task", {}],
+        ["tool_call", { name: "delegate_task", arguments: {} }],
+      ] as const) {
+        const refused = yield* limited.call(name, args);
+        expect(refused.error?.message).toContain(`Tool '${name}' not found`);
+        expect(refused.result).toBeUndefined();
+      }
+      // A renamed tool would otherwise drop out of the list unnoticed.
+      expect([...LIMITED_T3_TOOLS].filter((name) => !T3_MCP_TOOL_NAMES.has(name))).toEqual([]);
 
       // Dynamic deferred mode (Copilot): omits inputSchema and adds matches to tools/list.
       expect(
@@ -2179,6 +2200,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       expect(unknownToolCallArg.error?.message).toContain('Unknown argument "args"');
       expect(unknownToolCallArg.error?.message).toContain("Accepted arguments: name, arguments.");
       expect(yield* other.listed).toEqual([
+        "ci_logs",
         "delegate_task",
         "device_close",
         "device_list",
