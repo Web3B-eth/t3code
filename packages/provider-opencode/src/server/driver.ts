@@ -440,7 +440,7 @@ export const OpenCodeDriver: ProviderDriver<
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
       loadModule: () => import("./v2/adapter.ts"),
       create: ({ make }) =>
-        make(instanceId).pipe(
+        make(instanceId, { limitT3Tools: effectiveConfig.limitT3Tools }).pipe(
           Effect.provideService(OpenCode2Server.OpenCode2Server, openCode2Server),
           Effect.provideService(IsolatedServers.IsolatedServers, isolatedServers),
         ),

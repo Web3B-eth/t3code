@@ -75,7 +75,10 @@ import {
   summarizeNativeProtocolPayload,
 } from "@t3tools/provider-core/server/nativeProtocolLogging";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
-import { t3OrchestrationSystemPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
+import {
+  T3_CODE_LIMITED_TOOL_INSTRUCTIONS,
+  t3OrchestrationSystemPrompt,
+} from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import { readableProviderErrorMessage } from "./providerErrorMessage.ts";
@@ -1343,11 +1346,15 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
 
         const mcpSession = yield* mcpSessions.read(input.threadId);
         const hasT3Mcp = mcpSession !== undefined && !connection.external;
-        const orchestrationSystemPrompt = t3OrchestrationSystemPrompt(
-          hasT3Mcp,
-          mcpSession?.capabilities?.has("device") === true,
-          mcpSession?.capabilities?.has("preview") === true,
-        );
+        const { limitT3Tools } = options.settings;
+        const orchestrationSystemPrompt =
+          limitT3Tools && hasT3Mcp
+            ? T3_CODE_LIMITED_TOOL_INSTRUCTIONS
+            : t3OrchestrationSystemPrompt(
+                hasT3Mcp,
+                mcpSession?.capabilities?.has("device") === true,
+                mcpSession?.capabilities?.has("preview") === true,
+              );
         if (hasT3Mcp) {
           yield* OpenCodeRuntime.runOpenCodeSdk("mcp.add", () =>
             client.mcp.add({
@@ -1355,7 +1362,12 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               config: {
                 type: "remote",
                 url: mcpSession.endpoint,
-                headers: { Authorization: mcpSession.authorizationHeader },
+                headers: {
+                  Authorization: mcpSession.authorizationHeader,
+                  ...(limitT3Tools
+                    ? { [McpProviderSession.MCP_TOOL_EXPOSURE_HEADER]: "limited" }
+                    : {}),
+                },
                 oauth: false,
               },
             }),
@@ -4085,7 +4097,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               harness: "OpenCode",
               model: turn.modelSelection.model,
               reasoningEffort: variant,
-              agentFeedback: hasT3Mcp ? turn.agentFeedback : "off",
+              agentFeedback: hasT3Mcp && !limitT3Tools ? turn.agentFeedback : "off",
               runtimePolicy: turn.runtimePolicy,
             }),
           ]

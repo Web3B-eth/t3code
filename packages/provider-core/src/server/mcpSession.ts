@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect";
  * Sent by MCP clients that cannot defer tools themselves. `"deferred"` lists a core set plus
  * `tool_search` (for clients that reload on `notifications/tools/list_changed`); `"deferred-proxy"`
  * keeps a fixed core set plus `tool_search` (with schemas) and `tool_call` (for clients that
- * freeze their toolbox per turn).
+ * freeze their toolbox per turn). `"limited"` lists and answers only `LIMITED_T3_TOOLS`.
  */
 export const MCP_TOOL_EXPOSURE_HEADER = "t3-tool-exposure";
 /** Sent on Codex's direct-only MCP registration so `tools/list` returns only its direct pair. */
@@ -18,13 +18,48 @@ export const CODEX_DIRECT_ONLY_T3_TOOL_SET: ReadonlySet<string> = new Set(
   CODEX_DIRECT_ONLY_T3_TOOLS,
 );
 
-export type McpToolExposureMode = "deferred" | "deferred-proxy";
+/**
+ * What a provider that limits T3's tools keeps. `write_pull_request_guides` is left out because it
+ * sends the change to the guide model, which may belong to another provider.
+ */
+export const LIMITED_T3_TOOLS: ReadonlySet<string> = new Set([
+  "request_secret",
+  "link_pull_request",
+  "link_pull_requests",
+  "unlink_pull_request",
+  "unlink_pull_requests",
+  "list_thread_pull_requests",
+  "watch_pull_request",
+  "unwatch_pull_request",
+  "read_pull_request_guide",
+  "pull_request_read",
+  "pull_request_list",
+  "pull_request_create",
+  "pull_request_update",
+  "pull_request_respond",
+  "pull_request_review",
+  "pull_request_merge",
+  "ci_logs",
+  "ci_rerun",
+  "list_issues",
+  "read_issue",
+  "create_issue",
+  "comment_on_issue",
+  "set_issue_state",
+  "link_issue",
+  "unlink_issue",
+  "list_thread_issues",
+]);
+
+export type McpToolExposureMode = "deferred" | "deferred-proxy" | "limited";
 
 export function parseMcpToolExposureMode(
   value: string | undefined,
 ): McpToolExposureMode | undefined {
   const trimmed = value?.trim();
-  return trimmed === "deferred" || trimmed === "deferred-proxy" ? trimmed : undefined;
+  return trimmed === "deferred" || trimmed === "deferred-proxy" || trimmed === "limited"
+    ? trimmed
+    : undefined;
 }
 
 /**

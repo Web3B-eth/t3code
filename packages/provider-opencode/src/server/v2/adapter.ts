@@ -79,7 +79,10 @@ import { readableProviderErrorMessage } from "../providerErrorMessage.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
-import { t3OrchestrationSystemPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
+import {
+  T3_CODE_LIMITED_TOOL_INSTRUCTIONS,
+  t3OrchestrationSystemPrompt,
+} from "@t3tools/provider-core/server/orchestrationInstructions";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
@@ -924,7 +927,10 @@ const stepTokenUsage = (step: Tokens, maxTokens: number | undefined, updatedAt: 
   updatedAt: DateTime.formatIso(updatedAt),
 });
 
-export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: ProviderInstanceId) {
+export const make = Effect.fn("OpenCode2Adapter.make")(function* (
+  instanceId: ProviderInstanceId,
+  { limitT3Tools = false }: { readonly limitT3Tools?: boolean } = {},
+) {
   const sharedServer = yield* OpenCode2Server.OpenCode2Server;
   const isolatedServers = yield* IsolatedServers.IsolatedServers;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -5761,7 +5767,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         config: new Mcp.RemoteConfig({
           type: "remote",
           url: endpoint,
-          headers: { Authorization: mcp.credential },
+          headers: {
+            Authorization: mcp.credential,
+            ...(limitT3Tools ? { [McpProviderSession.MCP_TOOL_EXPOSURE_HEADER]: "limited" } : {}),
+          },
           oauth: false,
         }),
       });
@@ -5852,18 +5861,20 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
       const instructions = [
         buildRuntimeInstructions({
-          agentFeedback: mcpAvailable ? (turnInput.agentFeedback ?? "off") : "off",
+          agentFeedback: mcpAvailable && !limitT3Tools ? (turnInput.agentFeedback ?? "off") : "off",
           harness: "OpenCode",
           model: turnInput.modelSelection.model,
           reasoningEffort: variant,
           runtimePolicy: turnInput.runtimePolicy,
         }),
-        t3OrchestrationSystemPrompt(
-          mcpAvailable,
-          mcpSession?.capabilities?.has("device") === true,
-          mcpSession?.capabilities?.has("preview") === true,
-        ),
-        mcpAvailable
+        limitT3Tools && mcpAvailable
+          ? T3_CODE_LIMITED_TOOL_INSTRUCTIONS
+          : t3OrchestrationSystemPrompt(
+              mcpAvailable,
+              mcpSession?.capabilities?.has("device") === true,
+              mcpSession?.capabilities?.has("preview") === true,
+            ),
+        mcpAvailable && !limitT3Tools
           ? 'To wait for a background shell you started (tests, a build), call `t3_background_wait` with `taskIds: ["<shellId>"]` before you end your turn. If it ends only after the user acts, such as approving a sign-in link you sent, also pass `needsUserAction: true`. Do not mark work you leave running, or PRs.'
           : undefined,
       ]

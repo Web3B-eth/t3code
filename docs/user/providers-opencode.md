@@ -34,6 +34,14 @@ Each temporary thread has its own OpenCode server and data folder, which T3 Code
 - The thread does not count toward the token usage T3 Code shows.
 - On Windows, commands the agent runs can also store their data in that folder and lose it with the thread.
 
+## Fewer T3 Code tools
+
+Turn on **Limit T3 Code tools** in the provider's settings when OpenCode agents should work alone. They keep T3 Code's pull request, CI and issue tools and the private secret prompt. They lose the rest, such as starting other agents, reading other threads and the shared browser, along with the instructions for them. Your own MCP servers and OpenCode's own tools are not affected.
+
+It has no effect with a **Server URL**, where agents never get T3 Code's tools.
+
+For a linked computer, update T3 Code there first. An older version saves the setting but ignores it. The setting shortens what agents see and is not a security boundary: block tools that must never run in OpenCode's own permissions too.
+
 ## Compaction, approvals, and catalog refresh
 
 - **Compaction**: Send `/compact` manually, or configure `compaction` (`auto`, `buffer`, `keep.tokens`) in `opencode.json` on OpenCode 2.

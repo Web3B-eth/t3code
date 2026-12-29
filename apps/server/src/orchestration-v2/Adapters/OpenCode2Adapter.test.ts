@@ -29,6 +29,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { PROVIDER_RETRY_BUDGET_MS } from "@t3tools/provider-core/server/failure";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import { T3_CODE_LIMITED_TOOL_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import {
   OPENCODE_2_STILL_STOPPING,
@@ -375,6 +376,7 @@ const dirModels = (dir: string) =>
   );
 const withInstructions = (
   entries: ReadonlyArray<ProviderReplayEntry>,
+  value = "<any>",
 ): ReadonlyArray<ProviderReplayEntry> => {
   const first = entries.findIndex(
     (e) =>
@@ -408,7 +410,7 @@ const withInstructions = (
         ...req("session.instructions.entry.put", {
           sessionID: SESSION,
           key: "t3-code",
-          value: "<any>",
+          value,
         }),
         ...entries.slice(at),
       ];
@@ -502,6 +504,7 @@ type ResumedOpts = ReplayOpts & {
   readonly pendingBackgroundTasks?: OrchestrationV2ProviderThread["pendingBackgroundTasks"];
   readonly goal?: OrchestrationV2ProviderThread["goal"];
   readonly supervised?: boolean;
+  readonly instructions?: string;
 };
 
 const openHarness = Effect.fn("openHarness")(function* (
@@ -540,15 +543,18 @@ const openResumed = Effect.fn("openResumed")(function* (
           : opts.version === "2.2.6"
             ? req("job.list", { kind: "shell" }, { data: [] })
             : emptyShells)),
-      ...withInstructions([
-        ...(opts?.supervised
-          ? [
-              ...req("agent.list", "<any>", agentList),
-              ...req("session.update", { sessionID: SESSION, permissions: supervisedRules }),
-            ]
-          : []),
-        ...entries,
-      ]),
+      ...withInstructions(
+        [
+          ...(opts?.supervised
+            ? [
+                ...req("agent.list", "<any>", agentList),
+                ...req("session.update", { sessionID: SESSION, permissions: supervisedRules }),
+              ]
+            : []),
+          ...entries,
+        ],
+        opts?.instructions,
+      ),
     ],
     opts,
   );
@@ -3863,6 +3869,43 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         assert.equal(names[0], "t3-code-63abb5df2b188bdd");
         assert.equal(yield* t3McpServerName(threadId), server);
       }),
+  );
+
+  it.effect("limits T3 MCP and its instructions when the provider asks for it", () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpProviderSessions.McpProviderSessions;
+      yield* Effect.addFinalizer(() => mcp.clear(threadId));
+      yield* setMcpSession(mcp);
+      const server = "t3-code-c26f2f1fb6fbbcc2";
+      const { thread } = yield* openResumed(
+        [
+          ...req("mcp.add", {
+            server,
+            "location[directory]": WORK,
+            config: {
+              type: "remote",
+              url: "http://127.0.0.1:3773/mcp",
+              headers: {
+                Authorization: "Bearer thread-credential",
+                "t3-tool-exposure": "limited",
+              },
+              oauth: false,
+            },
+          }),
+          ...listMcp(server, "connected"),
+          ...promptSeq(),
+          execOk(),
+          ...req("mcp.remove", { server, "location[directory]": WORK }),
+        ],
+        {
+          limitT3Tools: true,
+          instructions: `${buildRuntimeInstructions({ harness: "OpenCode", model: bigPickle.model })}\n\n${T3_CODE_LIMITED_TOOL_INSTRUCTIONS}`,
+        },
+      );
+      const started = yield* thread.startTurn("hi").pipe(Effect.forkScoped);
+      yield* TestClock.adjust("250 millis");
+      assert.equal((yield* (yield* Fiber.join(started)).awaitTerminal()).status, "completed");
+    }),
   );
 
   it.effect("reconnects T3 MCP that OpenCode left failed before prompting", () =>
