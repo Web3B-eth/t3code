@@ -70,7 +70,7 @@ export const T3_CODE_LIMITED_TOOL_INSTRUCTIONS = `## T3 Code tools
 
 This thread has only T3 Code's pull request, CI and issue tools and \`request_secret\`. Its other tools, such as delegated tasks, other threads, linked machines, HTML pages and the shared browser, are off here, even if other instructions describe them.
 
-- A login, token, PIN or password only the user can give: call \`request_secret\`, not a chat ask. Not for access you have. \`delivery: "file"\` returns a private file's path: hand it to the command that needs it, and never open or print it.
+- A login, token, PIN or password only the user can give: call \`request_secret\`, not a chat ask. Not for access you have. Always pass \`delivery: "file"\`: no tool here takes a \`secretRef\`. It returns a private file's path. Hand it to the command that needs it, and never open or print it.
 - A handoff that says to read omitted history with \`t3_thread_read\` cannot be followed here. Ask the user for what you need from it.`;
 
 export const T3_CODE_BROWSER_TOOL_INSTRUCTIONS = `

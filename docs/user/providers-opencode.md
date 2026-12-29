@@ -40,6 +40,8 @@ Turn on **Limit T3 Code tools** in the provider's settings when OpenCode agents 
 
 It has no effect with a **Server URL**, where agents never get T3 Code's tools.
 
+For a linked computer, update T3 Code there first. An older version saves the setting but ignores it. The setting shortens what agents see and is not a security boundary: block tools that must never run in OpenCode's own permissions too.
+
 ## Compaction, approvals, and catalog refresh
 
 - **Compaction**: Send `/compact` manually, or configure `compaction` (`auto`, `buffer`, `keep.tokens`) in `opencode.json` on OpenCode 2.
