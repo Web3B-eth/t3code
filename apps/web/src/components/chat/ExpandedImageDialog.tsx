@@ -191,33 +191,33 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
             : {}),
         }
       : previewItem;
-  const source: MediaActionSource = item?.actionsSource ?? {
+  const { onOpenFile: openFile, ...source }: MediaActionSource = item?.actionsSource ?? {
     kind: item?.type === "video" ? "video" : "image",
     name: item?.name ?? gt`Media`,
     src: item?.src ?? null,
   };
-  const openFile = source.onOpenFile;
-  const actionsSource: MediaActionSource = openFile
-    ? {
-        ...source,
-        onOpenFile: () => {
-          openFile();
-          close();
-        },
-      }
-    : source;
-
   const imageUnavailable = !item || item.src === null || failedImageSrc === item.src;
   const showingAccessibilityDetails =
     item?.source !== undefined &&
     accessibilityDetailsSrc === item.src &&
     Boolean(snapShotAccessibilityDetails(item.source));
   const comment = useImageComment({
-    source: actionsSource,
+    source,
     mimeType: item && itemMimeType(item),
     unavailable: imageUnavailable || showingAccessibilityDetails,
     onAdd: onAddComment,
   });
+  // Opening the file viewer closes this one, which would take an unfinished note with it.
+  const actionsSource: MediaActionSource =
+    openFile && !comment.active
+      ? {
+          ...source,
+          onOpenFile: () => {
+            openFile();
+            close();
+          },
+        }
+      : source;
 
   const exitEdit = () => {
     // Commit the exit before focusing so the hidden header and its draw button show again.

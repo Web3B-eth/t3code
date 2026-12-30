@@ -274,7 +274,7 @@ export function CommentOverlay(props: {
         onPointerCancel={discardDrag}
         onLostPointerCapture={discardDrag}
       >
-        {mark ? (
+        {selection && mark ? (
           <div
             ref={anchor}
             className={
@@ -283,9 +283,15 @@ export function CommentOverlay(props: {
                 : "pointer-events-none absolute size-3 -translate-1/2 rounded-full bg-info shadow-md ring-2 ring-white"
             }
             style={{
-              left: mark.x,
-              top: mark.y,
-              ...(mark.width ? { width: mark.width, height: mark.height } : {}),
+              // Relative, so the mark stays put when its surface is resized.
+              left: `${(mark.x / selection.width) * 100}%`,
+              top: `${(mark.y / selection.height) * 100}%`,
+              ...(mark.width
+                ? {
+                    width: `${(mark.width / selection.width) * 100}%`,
+                    height: `${(mark.height / selection.height) * 100}%`,
+                  }
+                : {}),
             }}
           />
         ) : (
@@ -319,6 +325,7 @@ export function CommentOverlay(props: {
               ref={input}
               size="sm"
               rows={2}
+              readOnly={adding}
               aria-invalid={tooLong || undefined}
               aria-label={gt`Add a comment`}
               placeholder={gt`Add a comment…`}
@@ -342,7 +349,12 @@ export function CommentOverlay(props: {
             )}
             {tooLong && <AssistantCitationCommentTooLong />}
             <div className="mt-2 flex justify-end gap-2">
-              <Button size="xs" variant="ghost" onClick={props.onCancel}>{gt`Cancel`}</Button>
+              <Button
+                size="xs"
+                variant="ghost"
+                disabled={adding}
+                onClick={props.onCancel}
+              >{gt`Cancel`}</Button>
               <Button
                 size="xs"
                 disabled={!comment || tooLong || adding}

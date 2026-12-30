@@ -198,7 +198,7 @@ import {
   clipboardImageNotReady,
 } from "./composerAttachmentFiles";
 import { readResizeImageAttachments } from "../../hooks/useResizeImageAttachments";
-import { prepareImageForAttachment } from "../../lib/imageCompression";
+import { prepareImageForAttachment, readFileAsDataUrl } from "../../lib/imageCompression";
 import {
   releaseAttachmentUpload,
   releaseDraftAttachment,
@@ -1870,39 +1870,32 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     return stored ? { src: stored.previewUrl, file: stored.file } : null;
   };
   const saveComposerImageEditStable = useStableCallback(saveComposerImageEdit);
-  const addImageComment: AddImageComment = async (annotation, markedImage) => {
+  const addImageComment: AddImageComment = async (annotation, markImage) => {
     if (questionAttachmentTarget) return false;
     const draftKey = attachmentTargetKeyRef.current;
     return pendingDraftWork.stageAttachment(draftKey, async () => {
       const prepared = await prepareImageForAttachment(
-        markedImage,
+        await markImage(),
         PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
         { resize: readResizeImageAttachments() },
       ).catch(() => null);
       if (!prepared?.ok) return false;
       const { file } = prepared;
       await readComposerImageBytes(file);
-      const draft = getComposerDraft(composerDraftTarget);
-      if (
-        !composerMountedRef.current ||
-        attachmentTargetKeyRef.current !== draftKey ||
-        (draft?.images.length ?? 0) + (draft?.files.length ?? 0) >=
-          PROVIDER_SEND_TURN_MAX_ATTACHMENTS
-      )
-        return false;
-      addComposerDraftPreviewAnnotation(composerDraftTarget, annotation);
-      // An annotation finds its image by sharing its id.
-      addComposerDraftImages(composerDraftTarget, [
+      // An annotation finds its image by sharing its id, and must not land without it.
+      const [added] = addComposerDraftImages(composerDraftTarget, [
         {
           type: "image",
           id: annotation.id,
           name: file.name,
           mimeType: file.type,
           sizeBytes: file.size,
-          previewUrl: URL.createObjectURL(file),
+          previewUrl: await readFileAsDataUrl(file),
           file,
         },
       ]);
+      if (!added) return false;
+      addComposerDraftPreviewAnnotation(composerDraftTarget, annotation);
       return true;
     });
   };

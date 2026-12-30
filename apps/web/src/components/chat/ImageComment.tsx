@@ -16,10 +16,13 @@ import { CommentOverlay, type CommentMark } from "./HtmlRenderComment";
 import { flattenAnnotatedImage, STROKE_SCREEN_WIDTH } from "./ImageAnnotationOverlay";
 import { ZoomableImageNaturalSize } from "./ZoomableImage";
 
-/** Adds the comment and its marked-up copy to the draft; false when the composer can't take it. */
+/**
+ * Adds the comment and its marked-up copy to the draft; false when the composer can't take it.
+ * It claims the draft before marking the image, so a comment stays in the thread it was made in.
+ */
 export type AddImageComment = (
   annotation: PreviewAnnotationPayload,
-  markedImage: File,
+  markImage: () => Promise<File>,
 ) => Promise<boolean>;
 
 const MARK_COLOR = "#ef4444";
@@ -63,7 +66,10 @@ export function useImageComment({
   const [loading, setLoading] = useState(false);
   const [note, setNote] = useState("");
   const buttonRef = useRef<HTMLButtonElement>(null);
+  const addingRef = useRef(false);
   const cancel = () => {
+    // The comment is already on its way into the draft.
+    if (addingRef.current) return;
     // The note editor must be gone first, or focus falls behind the viewer.
     flushSync(() => {
       setLoaded(null);
@@ -131,7 +137,12 @@ export function useImageComment({
         note={note}
         onChange={setNote}
         onCancel={cancel}
-        onAdd={onAdd}
+        onAdd={(...comment) => {
+          addingRef.current = true;
+          return onAdd(...comment).finally(() => {
+            addingRef.current = false;
+          });
+        }}
       />
     ),
   };
@@ -166,39 +177,45 @@ function ImageCommentOverlay(props: {
         const path = markPath(area, scaleX);
         const width = STROKE_SCREEN_WIDTH * scaleX;
         const stem = props.file.name.replace(/\.[^.]*$/, "").slice(0, 200);
-        const marked = await flattenAnnotatedImage(
-          {
-            file: props.file,
-            // Each comment has its own copy, so the names must differ.
-            name: `${stem}-comment-${id.slice(0, 8)}.png`,
-            mimeType: "image/png",
-          },
-          [
-            { kind: "arrow", id: 0, color: MARK_OUTLINE, width: width * 2, path },
-            { kind: "arrow", id: 1, color: MARK_COLOR, width, path },
-          ],
-          natural,
-        ).catch(() => null);
-        if (!marked) return gt`The attachment is unavailable.`;
-        const added = await props.onAdd(
-          {
-            id,
-            pageUrl: sourceLocation(props.source),
-            pageTitle: props.source.name,
-            comment,
-            elements: [],
-            regions: [{ id: `${id}-region`, rect: area }],
-            strokes: [],
-            styleChanges: [],
-            screenshot: {
-              dataUrl: "",
-              ...natural,
-              cropRect: { x: 0, y: 0, ...natural },
+        const markImage = async () => {
+          const marked = await flattenAnnotatedImage(
+            {
+              file: props.file,
+              // Each comment has its own copy, so the names must differ.
+              name: `${stem}-comment-${id.slice(0, 8)}.png`,
+              mimeType: "image/png",
             },
-            createdAt: new Date().toISOString(),
-          },
-          marked,
-        );
+            [
+              { kind: "arrow", id: 0, color: MARK_OUTLINE, width: width * 2, path },
+              { kind: "arrow", id: 1, color: MARK_COLOR, width, path },
+            ],
+            natural,
+          );
+          if (!marked) throw new Error("The image could not be marked.");
+          return marked;
+        };
+        const added = await props
+          .onAdd(
+            {
+              id,
+              pageUrl: sourceLocation(props.source),
+              pageTitle: props.source.name,
+              comment,
+              elements: [],
+              regions: [{ id: `${id}-region`, rect: area }],
+              strokes: [],
+              styleChanges: [],
+              screenshot: {
+                dataUrl: "",
+                ...natural,
+                cropRect: { x: 0, y: 0, ...natural },
+              },
+              createdAt: new Date().toISOString(),
+            },
+            markImage,
+          )
+          .catch(() => null);
+        if (added === null) return gt`The attachment is unavailable.`;
         return added ? null : gt`The composer is busy; try again once it is ready.`;
       }}
     />

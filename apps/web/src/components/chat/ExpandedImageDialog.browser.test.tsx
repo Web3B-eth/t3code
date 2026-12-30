@@ -481,9 +481,9 @@ describe("ExpandedImageDialog", () => {
     await userEvent.click(add);
     await expect.element(surface).not.toBeInTheDocument();
 
-    const [annotation, marked] = onAddComment.mock.lastCall!;
+    const [annotation, markImage] = onAddComment.mock.lastCall!;
     expect(annotation).toMatchObject({ comment: "Too dark", pageTitle: "shot.png" });
-    const bitmap = await createImageBitmap(marked);
+    const bitmap = await createImageBitmap(await markImage());
     context.drawImage(bitmap, 0, 0);
     const isRed = (x: number, y: number) => {
       const [red, , blue] = context.getImageData(x, y, 1, 1).data;
