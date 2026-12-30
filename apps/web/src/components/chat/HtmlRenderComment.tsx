@@ -8,6 +8,8 @@ import { useGT } from "gt-react";
 import { MessageSquarePlusIcon, XIcon } from "lucide-react";
 import { useRef, useState, type PointerEvent } from "react";
 
+import { isElementOfAnyWindow } from "~/lib/ownerWindow";
+
 import { isCommentSubmitShortcut } from "../diffs/commentSubmitShortcut";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup } from "../ui/popover";
@@ -76,21 +78,22 @@ export function useHtmlRenderComment(
   // Only user input outside the frame and its portaled editor ends inline mode.
   // The composer can take focus programmatically while the sketch is still in use.
   const watchInline = (container: HTMLDivElement) => {
+    const { ownerDocument } = container;
     const onLeave = (event: Event) => {
       const target = event.target;
       if (
-        target instanceof Element &&
+        isElementOfAnyWindow(target) &&
         !container.contains(target) &&
         !target.closest("[data-html-comment-editor]")
       ) {
         setOpen(false);
       }
     };
-    document.addEventListener("pointerdown", onLeave, true);
-    document.addEventListener("keydown", onLeave, true);
+    ownerDocument.addEventListener("pointerdown", onLeave, true);
+    ownerDocument.addEventListener("keydown", onLeave, true);
     return () => {
-      document.removeEventListener("pointerdown", onLeave, true);
-      document.removeEventListener("keydown", onLeave, true);
+      ownerDocument.removeEventListener("pointerdown", onLeave, true);
+      ownerDocument.removeEventListener("keydown", onLeave, true);
     };
   };
   const label = active ? gt`Cancel` : gt({ context: "verb, submit button" })`Comment`;

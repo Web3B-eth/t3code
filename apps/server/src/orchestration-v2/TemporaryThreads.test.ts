@@ -6,6 +6,7 @@ import {
   EventId,
   MessageId,
   ProjectId,
+  ProviderThreadId,
   RunId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
@@ -25,8 +26,10 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import {
   makeMessage,
+  makeProviderThread,
   makeRun,
   messageUpdatedEvent,
+  providerThreadUpdatedEvent,
   runEvent,
 } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
@@ -38,8 +41,10 @@ import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as TemporaryThreadStorage from "./TemporaryThreadStorage.ts";
+import * as ThreadTitleRegeneration from "./ThreadTitleRegenerationService.ts";
 import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 
 const byDefault = ProviderInstanceId.make("private");
@@ -83,6 +88,7 @@ const layerWith = (
       ...options,
     }).pipe(Layer.provide(TemporaryThreadStorage.layer)),
     ProjectionMaintenance.layer,
+    ProjectStore.layer,
   ).pipe(
     Layer.provideMerge(layerRegistry),
     Layer.provideMerge(ProjectionStore.layer),
@@ -315,9 +321,120 @@ it.effect("only a kept thread may move to a provider without temporary threads",
     yield* move;
     // That provider may hold a copy now, which deleting could not reach.
     yield* setTemporary(threadId, true).pipe(Effect.flip);
-    assert.isFalse((yield* readThread(threadId)).temporary);
+    const moved = yield* readThread(threadId);
+    assert.isFalse(moved.temporary);
+    // It is an ordinary thread there, so nothing refuses to write its title.
+    const adapter = yield* (yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2).get(
+      unsupported,
+    );
+    const storage = yield* TemporaryThreadStorage.make;
+    assert.isUndefined(yield* TemporaryThreadStorage.directoryIn(storage, adapter, moved));
+    yield* TemporaryThreadStorage.directoryIn(storage, adapter, {
+      ...moved,
+      temporary: true,
+    }).pipe(Effect.flip);
   }).pipe(Effect.provide(layerTest)),
 );
+
+it.effect("titles a kept thread on another provider only once that provider holds a copy", () => {
+  // TextGeneration refuses a provider without temporary threads when it gets a private folder.
+  const folders: Array<string | undefined> = [];
+  const layer = layerWith(SqlitePersistence.layerMemory, {
+    runEffectWorker: false,
+    textGeneration: {
+      generateThreadTitle: ({ isolatedStorageDir }) =>
+        Effect.sync(() => {
+          folders.push(isolatedStorageDir);
+          return { title: "Generated title" };
+        }),
+    },
+  });
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const titles = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+    const createdAt = "2026-06-20T00:00:00.000Z";
+    yield* (yield* ProjectStore.ProjectStoreV2).apply({
+      sequence: 0,
+      eventId: EventId.make("created:project"),
+      aggregateKind: "project",
+      aggregateId: ProjectId.make("project"),
+      occurredAt: createdAt,
+      commandId: null,
+      causationEventId: null,
+      correlationId: null,
+      metadata: {},
+      type: "project.created",
+      payload: {
+        projectId: ProjectId.make("project"),
+        title: "Project",
+        workspaceRoot: "/repo",
+        defaultModelSelection: null,
+        scripts: [],
+        createdAt,
+        updatedAt: createdAt,
+      },
+    });
+    const threadId = yield* create("titled");
+    const now = yield* DateTime.now;
+    const events = yield* EventSink.EventSinkV2;
+    yield* events.write({
+      events: [
+        messageUpdatedEvent(
+          "titled:message",
+          makeMessage(threadId, MessageId.make("titled:message"), now, {
+            role: "user",
+            text: "Private question",
+            createdBy: "user",
+            creationSource: "web",
+          }),
+        ),
+      ],
+    });
+    const move = (instanceId: ProviderInstanceId) =>
+      orchestrator.dispatch({
+        type: "thread.model-selection.set",
+        commandId: nextCommandId(),
+        threadId,
+        modelSelection: { instanceId, model: "model" },
+      });
+    const regenerate = Effect.gen(function* () {
+      const requestId = nextCommandId();
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: requestId,
+        threadId,
+        regenerateTitle: true,
+      });
+      yield* titles.execute({ threadId, requestId, kind: { type: "regenerate" } });
+    });
+
+    yield* setTemporary(threadId, false);
+    yield* move(unsupported);
+    yield* regenerate;
+    assert.isString(folders.at(-1));
+    // Nothing ran there, so the thread may still go back to being temporary.
+    yield* move(byDefault);
+    yield* setTemporary(threadId, true);
+
+    yield* setTemporary(threadId, false);
+    yield* move(unsupported);
+    yield* events.write({
+      events: [
+        providerThreadUpdatedEvent(
+          "titled:ran",
+          makeProviderThread(threadId, ProviderThreadId.make("titled:codex"), now, {
+            providerInstanceId: unsupported,
+          }),
+        ),
+      ],
+    });
+    yield* regenerate;
+    assert.lengthOf(folders, 2);
+    assert.isUndefined(folders.at(-1));
+    yield* move(byDefault);
+    yield* setTemporary(threadId, true).pipe(Effect.flip);
+  }).pipe(Effect.provide(layer));
+});
 
 it.effect("the last thread of a family takes its folder along, and leaves no text behind", () =>
   Effect.gen(function* () {

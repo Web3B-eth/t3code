@@ -4096,15 +4096,7 @@ export const layerWithOptions = (
               yield* checkDriver(target, adapter.driver);
               const isolatedStorageDir = yield* Effect.gen(function* () {
                 const thread = yield* projectionStore.findThread(input.threadId);
-                if (thread?.temporary === undefined) return undefined;
-                const { sessions } = yield* adapter.getCapabilities();
-                if (sessions.temporaryThreads !== undefined) {
-                  return yield* temporaryStorage.directoryFor(thread);
-                }
-                if (!thread.temporary) return undefined;
-                return yield* new TemporaryThreadStorage.TemporaryThreadStorageError({
-                  operation: "locate",
-                });
+                return yield* TemporaryThreadStorage.directoryIn(temporaryStorage, adapter, thread);
               }).pipe(
                 Effect.mapError(
                   (cause) =>
