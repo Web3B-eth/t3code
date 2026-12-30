@@ -45,7 +45,7 @@ async fn find_turn(
     }
 }
 
-fn transient(error: &TypedRequestError) -> bool {
+pub(super) fn transient(error: &TypedRequestError) -> bool {
     matches!(error, TypedRequestError::Transport { source, .. }
         if matches!(source.kind(), std::io::ErrorKind::ConnectionAborted | std::io::ErrorKind::TimedOut))
 }
@@ -82,27 +82,45 @@ pub(super) async fn recover(
     ids: &mut RequestIdSequencer,
     thread: &str,
     id: &str,
-    terminal_seen: bool,
+    mut terminal_seen: bool,
+) -> anyhow::Result<Option<Turn>> {
+    // A transport failure invalidates the held stream. Drop it before backing
+    // off, and retain any completion evidence within the same outer deadline.
+    let mut delay = Duration::from_millis(500);
+    loop {
+        match recover_once(client, ids, thread, id, &mut terminal_seen).await {
+            Err(error)
+                if error
+                    .downcast_ref::<TypedRequestError>()
+                    .is_some_and(transient)
+                    || error.downcast_ref::<std::io::Error>().is_some_and(|e| {
+                        matches!(
+                            e.kind(),
+                            std::io::ErrorKind::ConnectionAborted | std::io::ErrorKind::TimedOut
+                        )
+                    }) =>
+            {
+                tokio::time::sleep(delay).await;
+                delay = (delay * 2).min(Duration::from_secs(5));
+            }
+            result => return result,
+        }
+    }
+}
+
+async fn recover_once(
+    client: &AppServerClient,
+    ids: &mut RequestIdSequencer,
+    thread: &str,
+    id: &str,
+    terminal_seen: &mut bool,
 ) -> anyhow::Result<Option<Turn>> {
     let AppServerRequestHandle::Cloud(handle) = client.request_handle() else {
         anyhow::bail!("Cloud only");
     };
-    // Only retry transport failures within the caller's deadline. Policy and
-    // account errors must end recovery immediately.
-    let mut delay = Duration::from_millis(500);
-    let (settings, release) = loop {
-        match handle
-            .resume_disconnected_thread(thread.to_owned(), true, Duration::from_secs(15))
-            .await
-        {
-            Ok(held) => break held,
-            Err(error) if transient(&error) => {
-                tokio::time::sleep(delay).await;
-                delay = (delay * 2).min(Duration::from_secs(5));
-            }
-            Err(error) => return Err(error.into()),
-        }
-    };
+    let (settings, release) = handle
+        .resume_disconnected_thread(thread.to_owned(), true, Duration::from_secs(15))
+        .await?;
     anyhow::ensure!(
         settings.is_some_and(|s| s.thread.id == thread),
         "attachment unavailable"
@@ -110,7 +128,7 @@ pub(super) async fn recover(
     let mut turn = find_turn(client, ids, thread, id).await?;
     // After the worker consumes a restored turn's completion, its saved
     // header can lag. Reinstalling here would wait for an event already seen.
-    while terminal_seen && turn.status == TurnStatus::InProgress {
+    while *terminal_seen && turn.status == TurnStatus::InProgress {
         tokio::time::sleep(Duration::from_millis(500)).await;
         turn = find_turn(client, ids, thread, id).await?;
     }
@@ -118,6 +136,7 @@ pub(super) async fn recover(
         release.install(Some(id.to_owned())).await?;
         return Ok(None);
     }
+    *terminal_seen = true;
     // Hold the replacement for the login and network checks on every page.
     // A saved header can precede the answer. Never promote progress text.
     for delay in [0, 500, 1000, 2000, 4000] {

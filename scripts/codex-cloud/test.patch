@@ -1,5 +1,5 @@
 diff --git a/exec/src/remote_tests.rs b/exec/src/remote_tests.rs
-index c5bcfc0..8774057 100644
+index c5bcfc0..f262c12 100644
 --- a/exec/src/remote_tests.rs
 +++ b/exec/src/remote_tests.rs
 @@ -11,11 +11,14 @@ async fn cloud_exec_only_replaces_output_after_recovering_the_completed_turn() -
@@ -41,7 +41,7 @@ index c5bcfc0..8774057 100644
 
              let command = commands.recv().await.unwrap();
              let CloudOperation::Request(request) = command.operation else {
-@@ -89,19 +93,79 @@ async fn cloud_exec_only_replaces_output_after_recovering_the_completed_turn() -
+@@ -89,19 +93,102 @@ async fn cloud_exec_only_replaces_output_after_recovering_the_completed_turn() -
              let mut turn =
                  json!({"id":"turn","items":[],"itemsView":"notLoaded","status":"inProgress"});
              command.response.send(Ok(Ok(json!({"turn":turn})))).unwrap();
@@ -69,6 +69,29 @@ index c5bcfc0..8774057 100644
 +                        let CloudOperation::ResumeDisconnectedThread { dispatched, .. } = outage.operation else { panic!("expected attach") };
 +                        dispatched.send(()).unwrap();
 +                        outage.response.send(Err(std::io::ErrorKind::ConnectionAborted.into())).unwrap();
++                        // An attachment can succeed before history is reachable.
++                        for fail_items in [false, true] {
++                            let attach = commands.recv().await.unwrap();
++                            let CloudOperation::ResumeDisconnectedThread { dispatched, release, .. } = attach.operation else { panic!("expected fresh attach") };
++                            dispatched.send(()).unwrap();
++                            attach.response.send(Ok(Ok(settings.clone()))).unwrap();
++                            let headers = commands.recv().await.unwrap();
++                            assert!(matches!(headers.operation, CloudOperation::Request(request)
++                                if matches!(*request, ClientRequest::ThreadTurnsList { .. })));
++                            let failed = if fail_items {
++                                let mut saved = turn.clone();
++                                saved["status"] = json!("completed");
++                                headers.response.send(Ok(Ok(json!({"data":[saved]})))).unwrap();
++                                let items = commands.recv().await.unwrap();
++                                assert!(matches!(items.operation, CloudOperation::Request(request)
++                                    if matches!(*request, ClientRequest::ThreadItemsList { .. })));
++                                items.response
++                            } else {
++                                headers.response
++                            };
++                            failed.send(Err(std::io::ErrorKind::ConnectionAborted.into())).unwrap();
++                            assert!(release.await.is_err());
++                        }
 +                    }
 +                    let attach = commands.recv().await.unwrap();
 +                    let CloudOperation::ResumeDisconnectedThread { thread_id, dispatched, release, require_history, .. } = attach.operation else {
@@ -130,7 +153,7 @@ index c5bcfc0..8774057 100644
              );
              if !history_available {
                  history
-@@ -111,7 +175,7 @@ async fn cloud_exec_only_replaces_output_after_recovering_the_completed_turn() -
+@@ -111,7 +198,7 @@ async fn cloud_exec_only_replaces_output_after_recovering_the_completed_turn() -
                  return;
              }
              history.response.send(Ok(Ok(json!({

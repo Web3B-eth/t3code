@@ -52,7 +52,7 @@ index a4f0909..46b9e81 100644
              turn_id.clone_into(&mut error.turn_id);
          }
 diff --git a/exec/src/lib.rs b/exec/src/lib.rs
-index f165da5..2fdf223 100644
+index f165da5..140c61e 100644
 --- a/exec/src/lib.rs
 +++ b/exec/src/lib.rs
 @@ -16,6 +16,7 @@ pub(crate) mod exec_events;
@@ -185,7 +185,13 @@ index f165da5..2fdf223 100644
                      // Exec announces the review before Git resolves its target. If setup
                      // fails, no task exists to send the matching completion.
                      if let ServerNotification::ItemCompleted(item) = &notification
-@@ -2359,6 +2454,7 @@ async fn maybe_backfill_turn_completed_items(
+@@ -2354,11 +2449,13 @@ async fn maybe_backfill_turn_completed_items(
+                 .await
+             {
+                 Ok(page) => page,
++                Err(err) if t3_recovery::transient(&err) => return Err(err.into()),
+                 Err(err) => {
+                     anyhow::bail!("thread/items/list failed during turn completion: {err}");
                  }
              };
              for entry in page.data {
