@@ -55,6 +55,8 @@ function markFromDrag(start: Point, end: Point, zoom: number) {
       };
 }
 
+export type CommentMark = ReturnType<typeof markFromDrag>;
+
 interface CommentProps {
   htmlRender: HtmlRenderReference;
   commentTarget?: HtmlCommentTarget | undefined;
@@ -139,7 +141,12 @@ function focusSurface(element: HTMLDivElement | null) {
   element?.focus({ preventScroll: true });
 }
 
-function HtmlCommentOverlay(props: {
+function HtmlCommentOverlay({
+  htmlRender: { title, attachmentId },
+  target,
+  inline,
+  ...props
+}: {
   zoom: number;
   inline: boolean;
   htmlRender: HtmlRenderReference;
@@ -147,6 +154,49 @@ function HtmlCommentOverlay(props: {
   note: string;
   onChange: (text: string) => void;
   onCancel: () => void;
+}) {
+  const gt = useGT();
+  return (
+    <CommentOverlay
+      {...props}
+      onAdd={(comment, area, frame) => {
+        const text = sketchCitationText({
+          title,
+          attachmentId,
+          appearance: target.appearance,
+          frame,
+          area,
+        });
+        const citation: AssistantCitation = {
+          version: 1,
+          ...target.source,
+          text,
+          start: 0,
+          end: text.length,
+          prefix: "",
+          suffix: "",
+          comment,
+        };
+        return target.add(target.threadKey, citation, inline)
+          ? null
+          : gt`The composer is busy; try again once it is ready.`;
+      }}
+    />
+  );
+}
+
+/** Marks a spot or an area on whatever it covers, then asks for a note about it. */
+export function CommentOverlay(props: {
+  zoom: number;
+  note: string;
+  onChange: (text: string) => void;
+  onCancel: () => void;
+  /** Returns why the comment could not be added, or null once it was. */
+  onAdd: (
+    comment: string,
+    mark: CommentMark,
+    frame: { readonly width: number; readonly height: number },
+  ) => string | null | Promise<string | null>;
 }) {
   const gt = useGT();
   const anchor = useRef<HTMLDivElement>(null);
@@ -158,7 +208,8 @@ function HtmlCommentOverlay(props: {
     width: number;
     height: number;
   } | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
   const mark = selection && markFromDrag(selection.start, selection.end, props.zoom);
   const comment = props.note.trim();
   const tooLong = comment.length > ASSISTANT_CITATION_MAX_COMMENT_LENGTH;
@@ -174,29 +225,16 @@ function HtmlCommentOverlay(props: {
     const id = event.pointerId;
     setSelection((current) => (current?.pointerId === id ? null : current));
   };
-  const add = () => {
-    if (!mark || !selection || !comment || tooLong) return;
-    const { title, attachmentId } = props.htmlRender;
-    const text = sketchCitationText({
-      title,
-      attachmentId,
-      appearance: props.target.appearance,
-      frame: selection,
-      area: mark,
-    });
-    const citation: AssistantCitation = {
-      version: 1,
-      ...props.target.source,
-      text,
-      start: 0,
-      end: text.length,
-      prefix: "",
-      suffix: "",
-      comment,
-    };
-    const added = props.target.add(props.target.threadKey, citation, props.inline);
-    if (added) props.onCancel();
-    else setFailed(true);
+  const add = async () => {
+    if (!mark || !selection || !comment || tooLong || adding) return;
+    setAdding(true);
+    const reason = await props.onAdd(comment, mark, selection);
+    if (reason === null) {
+      props.onCancel();
+      return;
+    }
+    setAdding(false);
+    setFailure(reason);
   };
   const hint = gt`Click to pin or drag to mark an area`;
   return (
@@ -216,7 +254,7 @@ function HtmlCommentOverlay(props: {
         aria-label={hint}
         className="pointer-events-auto absolute inset-0 cursor-crosshair touch-none select-none overflow-clip ring-2 ring-inset ring-info/70 outline-none"
         onPointerDown={(event) => {
-          if (!event.isPrimary || event.button !== 0) return;
+          if (!event.isPrimary || event.button !== 0 || adding) return;
           event.preventDefault();
           const box = event.currentTarget;
           focusSurface(box);
@@ -229,7 +267,7 @@ function HtmlCommentOverlay(props: {
             width: box.clientWidth,
             height: box.clientHeight,
           });
-          setFailed(false);
+          setFailure(null);
         }}
         onPointerMove={(event) => update(event, false)}
         onPointerUp={(event) => update(event, true)}
@@ -293,23 +331,22 @@ function HtmlCommentOverlay(props: {
                   isCommentSubmitShortcut(event, props.note, false)
                 ) {
                   event.preventDefault();
-                  add();
+                  void add();
                 }
               }}
             />
-            {failed && (
-              <p
-                role="alert"
-                className="mt-2 text-xs text-destructive"
-              >{gt`The composer is busy; try again once it is ready.`}</p>
+            {failure && (
+              <p role="alert" className="mt-2 text-xs text-destructive">
+                {failure}
+              </p>
             )}
             {tooLong && <AssistantCitationCommentTooLong />}
             <div className="mt-2 flex justify-end gap-2">
               <Button size="xs" variant="ghost" onClick={props.onCancel}>{gt`Cancel`}</Button>
               <Button
                 size="xs"
-                disabled={!comment || tooLong}
-                onClick={add}
+                disabled={!comment || tooLong || adding}
+                onClick={() => void add()}
               >{gt`Add to chat`}</Button>
             </div>
           </PopoverPopup>

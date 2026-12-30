@@ -33,6 +33,7 @@ import {
   ImageAnnotationOverlay,
   type ImageAnnotationStatus,
 } from "./ImageAnnotationOverlay";
+import { type AddImageComment, useImageComment } from "./ImageComment";
 import { composerFloatingLayerProps } from "./composerEventScope";
 import { useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
@@ -48,6 +49,7 @@ interface ExpandedImageDialogProps {
   preview: ExpandedImagePreview;
   onClose: () => void;
   onAttachFile?: AttachPreviewFile | undefined;
+  onAddComment?: AddImageComment | undefined;
 }
 
 function AttachPreviewFileButton(props: {
@@ -133,6 +135,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   preview,
   onClose,
   onAttachFile,
+  onAddComment,
 }: ExpandedImageDialogProps) {
   const gt = useGT();
   const [imageOffset, setImageOffset] = useState(0);
@@ -204,6 +207,18 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
       }
     : source;
 
+  const imageUnavailable = !item || item.src === null || failedImageSrc === item.src;
+  const showingAccessibilityDetails =
+    item?.source !== undefined &&
+    accessibilityDetailsSrc === item.src &&
+    Boolean(snapShotAccessibilityDetails(item.source));
+  const comment = useImageComment({
+    source: actionsSource,
+    mimeType: item && itemMimeType(item),
+    unavailable: imageUnavailable || showingAccessibilityDetails,
+    onAdd: onAddComment,
+  });
+
   const exitEdit = () => {
     // Commit the exit before focusing so the hidden header and its draw button show again.
     flushSync(() => {
@@ -227,6 +242,8 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.defaultPrevented || isContextMenuOpen() || event.target instanceof HTMLVideoElement)
       return;
+    // Its keys belong to the note being typed.
+    if (comment.active) return;
     if (!editing && zoomableImageRef.current?.pan(event.key)) {
       event.preventDefault();
       event.stopPropagation();
@@ -248,14 +265,11 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   if (!item) return null;
   const isVideo = item.type === "video";
   const editTarget = editing && !isVideo ? item.edit : undefined;
-  const imageUnavailable = item.src === null || failedImageSrc === item.src;
   const openOriginalLink =
     item.originalUrl && resolveExternalWebLinkHost(item.originalUrl) !== null ? (
       <OpenMediaLink originalUrl={item.originalUrl} />
     ) : null;
   const accessibilityDetails = item.source ? snapShotAccessibilityDetails(item.source) : undefined;
-  const showingAccessibilityDetails =
-    Boolean(accessibilityDetails) && accessibilityDetailsSrc === item.src;
   const contentsLabel = showingAccessibilityDetails
     ? gt`Show screenshot`
     : accessibilityDetails?.format === "json"
@@ -276,6 +290,11 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
         if (editing) {
           eventDetails.cancel();
           if (eventDetails.reason === "escape-key") cancelEdit();
+          return;
+        }
+        if (comment.active) {
+          eventDetails.cancel();
+          if (eventDetails.reason === "escape-key") comment.cancel();
           return;
         }
         close();
@@ -299,7 +318,12 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
           if (event.target !== event.currentTarget) emptyAreaPressRef.current = false;
         }}
         onClick={(event) => {
-          if (emptyAreaPressRef.current && event.target === event.currentTarget && !editing)
+          if (
+            emptyAreaPressRef.current &&
+            event.target === event.currentTarget &&
+            !editing &&
+            !comment.active
+          )
             close();
           emptyAreaPressRef.current = false;
         }}
@@ -327,7 +351,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
             variant="media-navigation"
             className="left-0 top-auto bottom-0 translate-y-0 sm:top-1/2 sm:bottom-auto sm:-translate-y-1/2"
             aria-label={gt`Previous media`}
-            disabled={editing && editStatus.dirty}
+            disabled={comment.active || (editing && editStatus.dirty)}
             onClick={() => navigateImage(-1)}
           >
             <ChevronLeftIcon className="size-5" />
@@ -375,7 +399,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                 <SnapShotContentsButton source={item.source} expanded />
               ) : null}
               {item.onCopySnapshot && <SnapShotCopyButton onCopy={item.onCopySnapshot} expanded />}
-              {onAttachFile ? (
+              {onAttachFile && !comment.active ? (
                 <AttachPreviewFileButton
                   source={actionsSource}
                   disabled={
@@ -385,7 +409,8 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                   onAttach={onAttachFile}
                 />
               ) : null}
-              {item.edit && !isVideo ? (
+              {comment.button}
+              {item.edit && !isVideo && !comment.active ? (
                 <SharedTooltipTrigger
                   render={
                     <Button
@@ -435,11 +460,12 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
               <ZoomableImage
                 ref={zoomableImageRef}
                 key={`${index}:${item.src}`}
-                src={item.src}
+                src={comment.src ?? item.src}
                 name={item.name}
                 mimeType={itemMimeType(item)}
                 onError={() => {
                   setFailedImageSrc(item.src);
+                  comment.cancel();
                   setEditing(false);
                   setEditStatus({ dirty: false, saving: false });
                 }}
@@ -454,7 +480,9 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                       }}
                       onExit={exitEdit}
                     />
-                  ) : undefined
+                  ) : (
+                    (comment.overlay ?? undefined)
+                  )
                 }
               />
             )}
@@ -467,7 +495,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
             variant="media-navigation"
             className="right-0 top-auto bottom-0 translate-y-0 sm:top-1/2 sm:bottom-auto sm:-translate-y-1/2"
             aria-label={gt`Next media`}
-            disabled={editing && editStatus.dirty}
+            disabled={comment.active || (editing && editStatus.dirty)}
             onClick={() => navigateImage(1)}
           >
             <ChevronRightIcon className="size-5" />
@@ -523,8 +551,10 @@ registerChatOverlay((shown) => {
 export function ExpandedImageDialogHost({
   threadKey,
   onAttachFile,
+  onAddComment,
 }: {
   readonly threadKey: string;
+  readonly onAddComment?: AddImageComment | undefined;
   readonly onAttachFile?: AttachPreviewFile | undefined;
 }) {
   const state = useAtomValue(expandedImagePreviewAtom);
@@ -536,6 +566,7 @@ export function ExpandedImageDialogHost({
       preview={preview}
       onClose={closeExpandedImagePreview}
       onAttachFile={fromTimeline ? onAttachFile : undefined}
+      onAddComment={onAddComment}
     />
   );
 }
