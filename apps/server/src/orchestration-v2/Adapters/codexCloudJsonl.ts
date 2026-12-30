@@ -73,6 +73,13 @@ const Item = Schema.Union([
 
 // codex exec serializes whole item snapshots. The item counter starts over in each subprocess.
 const Event = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("cloud.connection"),
+    state: Schema.Literals(["reconnecting", "connected", "recovered", "lost"]),
+    cause: Schema.String.check(
+      Schema.isPattern(/^(?:eof|timeout|grpc-[0-9]{1,2}|protocol|refresh|history|unknown)$/u),
+    ),
+  }),
   Schema.Struct({ type: Schema.Literal("thread.started"), thread_id: CloudThreadId }),
   Schema.Struct({ type: Schema.Literal("turn.started") }),
   Schema.Struct({
@@ -107,6 +114,7 @@ const decodeTag = Schema.decodeUnknownOption(
 );
 const itemTypes = new Set<string>(Item.members.map((member) => member.fields.type.literal));
 const eventTypes = new Set<string>([
+  "cloud.connection",
   "thread.started",
   "turn.started",
   "turn.completed",

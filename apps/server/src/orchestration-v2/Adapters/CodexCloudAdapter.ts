@@ -16,6 +16,7 @@ import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -43,18 +44,21 @@ import {
 
 const isCloudThreadId = Schema.is(CloudThreadId);
 const isCloudStreamDisconnectError = (message: string | undefined) =>
-  message !== undefined && /app-server stream disconnected|cloud stream ended/iu.test(message);
+  message !== undefined &&
+  /app-server stream disconnected|cloud stream ended|app-server disconnected before turn completion/iu.test(
+    message,
+  );
 const cloudStreamDisconnectReason = (
   cloudThreadId: string | null | undefined,
   requestedInput: boolean,
 ) => {
-  if (requestedInput && cloudThreadId) {
-    return `Disconnected after Codex Cloud requested input. Check thread ${cloudThreadId} in ChatGPT for a pending request before retrying. T3 Code cannot retrieve missed output.`;
-  }
-  return cloudThreadId
-    ? `Disconnected from Codex Cloud while running. Thread ${cloudThreadId} may still finish in Codex Cloud, though T3 Code cannot fetch missed output. Check Codex Cloud or send a follow-up to resume.`
-    : "Disconnected from Codex Cloud while running. The turn may still finish in Codex Cloud, though T3 Code cannot fetch missed output.";
+  const target = cloudThreadId ? `thread ${cloudThreadId}` : "the conversation";
+  return requestedInput
+    ? `Disconnected after Codex Cloud requested input. Check ${target} in ChatGPT for a pending request. Do not resend the prompt.`
+    : `Disconnected from Codex Cloud. The remote turn may still be running. Check ${target} in ChatGPT before starting another turn. Sending a message cannot reconnect.`;
 };
+const activeTurnMessage =
+  "Codex Cloud is still running the previous turn. This message was not sent. Cloud does not support steering. Check the conversation in ChatGPT and wait for completion.";
 const turnFailure = (message: string) =>
   makeProviderFailure({
     message,
@@ -77,6 +81,7 @@ export const createCodexCloudAdapter = Effect.fn("CodexCloudAdapter.create")(fun
   const { derive: ids } = yield* IdAllocator.IdAllocatorV2;
   const { attachmentsDir, cwd: serverCwd } = yield* ServerConfig;
   const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const platform = yield* HostProcess.Platform;
   const providerCapabilities = codexCloudCapabilities(platform !== "win32");
@@ -176,8 +181,14 @@ export const createCodexCloudAdapter = Effect.fn("CodexCloudAdapter.create")(fun
         ) {
           return yield* refuse(selectionChangeMessage);
         }
+        // The companion is a standalone codex-exec built with attachment recovery.
+        // It takes the same flags as the exec subcommand and uses the same host guard.
+        const companion = environment.T3CODE_CODEX_CLOUD_EXEC?.trim();
+        if (companion && !path.isAbsolute(companion)) {
+          return yield* refuse("T3CODE_CODEX_CLOUD_EXEC must be an absolute path");
+        }
         const args = [
-          "exec",
+          ...(companion ? [] : ["exec"]),
           "--cloud",
           ...(nativeId == null
             ? [
@@ -206,7 +217,7 @@ export const createCodexCloudAdapter = Effect.fn("CodexCloudAdapter.create")(fun
               )
             : text;
         args.push("--", prompt ? "-" : "");
-        const launch = codexCloudCommand(binaryPath, environment);
+        const launch = codexCloudCommand(companion || binaryPath, environment);
         const command = yield* resolveSpawnCommand(
           launch.binaryPath,
           [...launch.prefixArgs, ...args],
@@ -246,6 +257,10 @@ export const createCodexCloudAdapter = Effect.fn("CodexCloudAdapter.create")(fun
             }
           >();
           let sawThread = false;
+          let lastEventAt = startedAt;
+          let recovering = false;
+          let hadLoss = false;
+          let transport = "unknown";
           let malformed = false;
           let requestedInput = false;
           let streamError: string | undefined;
@@ -282,6 +297,35 @@ export const createCodexCloudAdapter = Effect.fn("CodexCloudAdapter.create")(fun
                     return;
                   }
                   if (event === undefined) return;
+                  const eventAt = yield* DateTime.now;
+                  if (event.type === "cloud.connection") {
+                    if (!sawThread || !control.started || complete || failed !== undefined) {
+                      malformed = true;
+                      return;
+                    }
+                    hadLoss = true;
+                    recovering = event.state === "reconnecting" || event.state === "lost";
+                    if (event.cause !== "history") transport = event.cause;
+                    yield* Effect.logInfo("codex-cloud.stream", {
+                      providerTurnId: id,
+                      state: event.state,
+                      cause: transport,
+                      sinceLastEventMs:
+                        DateTime.toEpochMillis(eventAt) - DateTime.toEpochMillis(lastEventAt),
+                    });
+                    const message = {
+                      reconnecting:
+                        "Disconnected from Codex Cloud. The remote turn may still be running. Reconnecting…",
+                      connected: "Reconnected to the running Codex Cloud turn.",
+                      recovered: "Recovered the Codex Cloud turn from history.",
+                      lost: "Could not restore the Codex Cloud connection. The turn may still be running remotely.",
+                    }[event.state];
+                    event = {
+                      type: event.state === "reconnecting" ? "item.started" : "item.completed",
+                      item: { type: "error", id: "t3-cloud-connection", message },
+                    };
+                  }
+                  lastEventAt = eventAt;
                   switch (event.type) {
                     case "thread.started": {
                       if (sawThread || (nativeId != null && event.thread_id !== nativeId)) {
@@ -408,6 +452,7 @@ export const createCodexCloudAdapter = Effect.fn("CodexCloudAdapter.create")(fun
           // An interrupted Cloud turn exits with code 1 and has no JSONL terminal event.
           const userInterrupted =
             control.stopping &&
+            !recovering &&
             !complete &&
             failed === undefined &&
             (cliError === undefined || isCloudStreamDisconnectError(cliError)) &&
@@ -415,6 +460,7 @@ export const createCodexCloudAdapter = Effect.fn("CodexCloudAdapter.create")(fun
           // Sleep or network drops end the exec --cloud stream while the remote turn may keep running.
           const streamDisconnected =
             !control.stopping &&
+            !recovering &&
             !complete &&
             sawThread &&
             control.started &&
@@ -425,17 +471,32 @@ export const createCodexCloudAdapter = Effect.fn("CodexCloudAdapter.create")(fun
               (cliError === undefined &&
                 (isCloudStreamDisconnectError(streamError) ||
                   (streamError === undefined && exitCode === 0))));
-          const interrupted = userInterrupted || streamDisconnected;
+
+          if (streamDisconnected || recovering) {
+            const endedAt = yield* DateTime.now;
+            yield* Effect.logWarning("codex-cloud.disconnected", {
+              providerTurnId: id,
+              exitCode,
+              transport,
+              requestedInput,
+              source:
+                cliError !== undefined ? "stderr" : streamError !== undefined ? "jsonl" : "eof",
+              elapsedMs: DateTime.toEpochMillis(endedAt) - DateTime.toEpochMillis(startedAt),
+              sinceLastEventMs:
+                DateTime.toEpochMillis(endedAt) - DateTime.toEpochMillis(lastEventAt),
+            });
+          }
           const success =
+            !recovering &&
             complete !== undefined &&
             sawThread &&
             !malformed &&
             failed === undefined &&
             exitCode === 0;
           const completedAt = yield* DateTime.now;
-          const status = success ? "completed" : interrupted ? "interrupted" : "failed";
+          const status = success ? "completed" : userInterrupted ? "interrupted" : "failed";
           // Exec reports the Cloud thread's cumulative usage, without a baseline on resume.
-          const usage = nativeId == null ? complete?.usage : undefined;
+          const usage = nativeId == null && !hadLoss ? complete?.usage : undefined;
           turn = {
             ...turn,
             status,
@@ -507,16 +568,20 @@ export const createCodexCloudAdapter = Effect.fn("CodexCloudAdapter.create")(fun
           } as const;
           if (status === "failed") {
             const diagnostic =
-              failed ||
-              cliError ||
-              streamError ||
-              (malformed
-                ? "Codex Cloud emitted malformed JSONL. Check the configured CLI version."
-                : result._tag === "Failure"
-                  ? "Could not run or read the Codex Cloud CLI. Check the binary path and working directory."
-                  : exitCode === 0
-                    ? "Codex Cloud disconnected before reporting a terminal turn."
-                    : `Codex Cloud exited ${exitCode === undefined ? "after a signal" : `with code ${exitCode}`}. Check the thread in Codex Cloud before retrying.`);
+              streamDisconnected || recovering
+                ? cloudStreamDisconnectReason(thread.nativeThreadRef?.nativeId, requestedInput)
+                : cliError?.includes("remote thread already has an active turn")
+                  ? activeTurnMessage
+                  : failed ||
+                    cliError ||
+                    streamError ||
+                    (malformed
+                      ? "Codex Cloud emitted malformed JSONL. Check the configured CLI version."
+                      : result._tag === "Failure"
+                        ? "Could not run or read the Codex Cloud CLI. Check the binary path and working directory."
+                        : exitCode === 0
+                          ? "Codex Cloud disconnected before reporting a terminal turn."
+                          : `Codex Cloud exited ${exitCode === undefined ? "after a signal" : `with code ${exitCode}`}. Check the thread in Codex Cloud before retrying.`);
             yield* emit({
               ...terminal,
               status,
@@ -528,14 +593,6 @@ export const createCodexCloudAdapter = Effect.fn("CodexCloudAdapter.create")(fun
               ...terminal,
               status,
               failure: null,
-              ...(streamDisconnected
-                ? {
-                    reason: cloudStreamDisconnectReason(
-                      thread.nativeThreadRef?.nativeId,
-                      requestedInput,
-                    ),
-                  }
-                : {}),
             });
           }
         });

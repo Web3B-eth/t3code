@@ -1,0 +1,101 @@
+diff --git a/exec/src/remote_tests.rs b/exec/src/remote_tests.rs
+index c5bcfc0..f7d9531 100644
+--- a/exec/src/remote_tests.rs
++++ b/exec/src/remote_tests.rs
+@@ -11,11 +11,13 @@ async fn cloud_exec_only_replaces_output_after_recovering_the_completed_turn() -
+ {
+     let dir = tempfile::tempdir()?;
+     let path = dir.path().join("last-message");
+-    for (history_available, rejection) in [
+-        (true, None),
+-        (false, None),
+-        (false, Some(-32602)),
+-        (false, Some(-32000)),
++    for (history_available, rejection, restored) in [
++        (true, None, None),
++        (true, None, Some("inProgress")),
++        (true, None, Some("completed")),
++        (false, None, None),
++        (false, Some(-32602), None),
++        (false, Some(-32000), None),
+     ] {
+         std::fs::write(&path, "previous output")?;
+         let input = vec![codex_app_server_protocol::UserInput::Text {
+@@ -47,7 +49,7 @@ async fn cloud_exec_only_replaces_output_after_recovering_the_completed_turn() -
+                     ..Default::default()
+                 }
+             );
+-            start.response.send(Ok(Ok(json!({
++            let settings = json!({
+             "thread": {
+                 "id": "thread", "sessionId": "thread", "preview": "", "ephemeral": false,
+                 "modelProvider": "openai", "createdAt": 0, "updatedAt": 0, "historyMode": "paginated",
+@@ -56,7 +58,8 @@ async fn cloud_exec_only_replaces_output_after_recovering_the_completed_turn() -
+             },
+             "model": "chosen", "modelProvider": "openai", "cwd": "/workspace",
+             "approvalPolicy": "never", "approvalsReviewer": "user", "sandbox": {"type": "readOnly"},
+-        })))).unwrap();
++        });
++            start.response.send(Ok(Ok(settings.clone()))).unwrap();
+
+             let command = commands.recv().await.unwrap();
+             let CloudOperation::Request(request) = command.operation else {
+@@ -89,19 +92,49 @@ async fn cloud_exec_only_replaces_output_after_recovering_the_completed_turn() -
+             let mut turn =
+                 json!({"id":"turn","items":[],"itemsView":"notLoaded","status":"inProgress"});
+             command.response.send(Ok(Ok(json!({"turn":turn})))).unwrap();
+-            turn["status"] = json!("completed");
+-            let notification = serde_json::from_value(json!({
+-                "method": "turn/completed",
+-                "params": {"threadId":"thread", "turn":turn},
+-            }))
+-            .unwrap();
+-            events
+-                .send(AppServerEvent::ServerNotification(Box::new(notification)))
++            if let Some(status) = restored {
++                events.send(AppServerEvent::ThreadStreamDisconnected(Box::new(
++                    serde_json::from_value(json!({
++                        "threadId":"thread","turnId":"turn","willRetry":true,
++                        "error":{"message":"stream ended","additionalDetails":"grpc-14"}
++                    })).unwrap()
++                ))).unwrap();
++                let attach = commands.recv().await.unwrap();
++                let CloudOperation::ResumeDisconnectedThread { thread_id, dispatched, release, require_history, .. } = attach.operation else {
++                    panic!("recovery must attach without submitting a second prompt");
++                };
++                assert_eq!(thread_id, "thread");
++                assert!(require_history);
++                dispatched.send(()).unwrap();
++                attach.response.send(Ok(Ok(settings))).unwrap();
++                for (cursor, id, next) in [(None, "other", Some("older")), (Some("older"), "turn", None)] {
++                    let read = commands.recv().await.unwrap();
++                    assert!(matches!(read.operation, CloudOperation::Request(request)
++                        if matches!(*request, ClientRequest::ThreadTurnsList { ref params, .. }
++                            if params.thread_id == "thread" && params.cursor.as_deref() == cursor)));
++                    read.response.send(Ok(Ok(json!({"data":[{"id":id,"items":[],"itemsView":"notLoaded","status":status}],"nextCursor":next})))).unwrap();
++                }
++                if status == "inProgress" {
++                    let (ack, id) = release.await.unwrap();
++                    assert_eq!(id.as_deref(), Some("turn"));
++                    ack.send(Ok(())).unwrap();
++                }
++            }
++            if restored != Some("completed") {
++                turn["status"] = json!("completed");
++                let notification = serde_json::from_value(json!({
++                    "method": "turn/completed",
++                    "params": {"threadId":"thread", "turn":turn},
++                }))
+                 .unwrap();
++                events
++                    .send(AppServerEvent::ServerNotification(Box::new(notification)))
++                    .unwrap();
+
++            }
+             let history = commands.recv().await.unwrap();
+             assert!(
+-                matches!(history.operation, CloudOperation::Request(request) if matches!(*request, ClientRequest::ThreadItemsList { .. }))
++                matches!(history.operation, CloudOperation::Request(request) if matches!(*request, ClientRequest::ThreadItemsList { ref params, .. } if params.turn_id.as_deref() == Some("turn")))
+             );
+             if !history_available {
+                 history

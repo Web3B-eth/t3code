@@ -1,0 +1,165 @@
+diff --git a/app-server-client/src/cloud_backend/mod.rs b/app-server-client/src/cloud_backend/mod.rs
+index a4f0909..46b9e81 100644
+--- a/app-server-client/src/cloud_backend/mod.rs
++++ b/app-server-client/src/cloud_backend/mod.rs
+@@ -371,7 +371,13 @@ impl Replies {
+                     .or((!idle::transient(error.as_ref())).then_some(REOPEN_CLOUD_THREAD));
+                 // A startup that observes a retired attachment must be able to
+                 // drain its loss before submitting the initial prompt.
+-                self.report_loss_for_turn(&id, completed.map(String::as_str), reason, output);
++                let cause = match error.as_ref() {
++                    None => "eof".to_owned(),
++                    Some(cloud::Error::Timeout) => "timeout".to_owned(),
++                    Some(cloud::Error::Rpc(status)) => format!("grpc-{}", status.code),
++                    Some(_) => "protocol".to_owned(),
++                };
++                self.report_loss_for_turn(&id, completed.map(String::as_str), reason, Some(cause), output);
+                 self.set_active(/*active*/ None);
+             }
+         }
+@@ -389,7 +395,7 @@ impl Replies {
+             recovery.reset();
+         }
+         self.unload_voice(&active.thread_id);
+-        self.report_loss_for_turn(&active.thread_id, turn_id, /*reason*/ None, output);
++        self.report_loss_for_turn(&active.thread_id, turn_id, /*reason*/ None, Some("refresh".into()), output);
+         self.set_active(/*active*/ None);
+     }
+
+@@ -399,7 +405,7 @@ impl Replies {
+         reason: Option<&str>,
+         output: &mpsc::UnboundedSender<AppServerEvent>,
+     ) {
+-        self.report_loss_for_turn(id, /*turn_id*/ None, reason, output);
++        self.report_loss_for_turn(id, /*turn_id*/ None, reason, None, output);
+     }
+
+     fn report_loss_for_turn(
+@@ -407,6 +413,7 @@ impl Replies {
+         id: &str,
+         turn_id: Option<&str>,
+         reason: Option<&str>,
++        cause: Option<String>,
+         output: &mpsc::UnboundedSender<AppServerEvent>,
+     ) {
+         self.stream_losses.record(id);
+@@ -417,6 +424,7 @@ impl Replies {
+         let reason = reason.or(unsupported_login.then_some(REOPEN_CLOUD_THREAD));
+         let mut error = cloud_error(id, reason.unwrap_or(REOPEN_CLOUD_THREAD));
+         error.will_retry = reason.is_none();
++        error.error.additional_details = cause;
+         if let Some(turn_id) = turn_id {
+             turn_id.clone_into(&mut error.turn_id);
+         }
+diff --git a/exec/src/lib.rs b/exec/src/lib.rs
+index f165da5..a182c2e 100644
+--- a/exec/src/lib.rs
++++ b/exec/src/lib.rs
+@@ -16,6 +16,7 @@ pub(crate) mod exec_events;
+ mod launch_flags;
+ mod mcp_log_filter;
+ mod remote;
++mod t3_recovery;
+ mod worktree;
+
+ pub use cli::Cli;
+@@ -1657,6 +1658,8 @@ async fn finish_turn(
+     let mut cloud_turn_started = matches!(client, AppServerClient::Cloud(_)).then_some(false);
+     let mut interrupt_channel_open = true;
+     let primary_thread_id_for_requests = thread_id;
++    let mut losses = 0;
++    let mut completed_items = HashSet::new();
+     loop {
+         let server_event = tokio::select! {
+             maybe_interrupt = interrupt_rx.recv(), if interrupt_channel_open => {
+@@ -1703,6 +1706,52 @@ async fn finish_turn(
+             anyhow::bail!("app-server disconnected before turn completion");
+         };
+
++        let server_event = match server_event {
++            AppServerEvent::ThreadStreamDisconnected(error)
++                if cloud_turn_started.is_some() && error.thread_id == primary_thread_id_for_requests =>
++            {
++                // TurnStart has already returned an admitted ID. Its stream may
++                // have dropped before delivering the corresponding start event.
++                if cloud_turn_started == Some(false) {
++                    event_processor.output().stdout(r#"{"type":"turn.started"}"#.to_owned());
++                    cloud_turn_started = Some(true);
++                }
++                let cause = error.error.additional_details.as_deref().unwrap_or("unknown");
++                losses += 1;
++                if !error.will_retry || losses > 8 {
++                    t3_recovery::notice(&mut *event_processor, "lost", cause);
++                    anyhow::bail!("app-server stream disconnected: Cloud recovery unavailable");
++                }
++                t3_recovery::notice(&mut *event_processor, "reconnecting", cause);
++                let result = tokio::select! {
++                    biased;
++                    Some(()) = interrupt_rx.recv(), if interrupt_channel_open => {
++                        anyhow::bail!("app-server stream disconnected: stopped watching during recovery");
++                    }
++                    result = tokio::time::timeout(
++                        Duration::from_secs(45),
++                        t3_recovery::recover(&client, &mut request_ids, &primary_thread_id_for_requests, &task_id),
++                    ) => result,
++                };
++                match result {
++                    Ok(Ok(None)) => {
++                        t3_recovery::notice(&mut *event_processor, "connected", cause);
++                        continue;
++                    }
++                    Ok(Ok(Some(turn))) => AppServerEvent::ServerNotification(Box::new(
++                        ServerNotification::TurnCompleted(TurnCompletedNotification {
++                            thread_id: primary_thread_id_for_requests.clone(),
++                            turn,
++                        }),
++                    )),
++                    _ => {
++                        t3_recovery::notice(&mut *event_processor, "lost", cause);
++                        anyhow::bail!("app-server stream disconnected: history recovery failed");
++                    }
++                }
++            }
++            event => event,
++        };
+         match server_event {
+             AppServerEvent::ServerRequest(request) => {
+                 handle_server_request(&client, *request, &mut error_seen).await;
+@@ -1788,6 +1837,29 @@ async fn finish_turn(
+                         warn!("{err}");
+                     }
+
++                    if cloud_turn_started.is_some() {
++                        if let ServerNotification::ItemCompleted(item) = &notification
++                            && !completed_items.insert(item.item.id().to_owned())
++                        {
++                            continue;
++                        }
++                        if losses > 0 && let ServerNotification::TurnCompleted(done) = &notification {
++                            for item in &done.turn.items {
++                                if completed_items.insert(item.id().to_owned()) {
++                                    let _ = event_processor.process_server_notification(
++                                        ServerNotification::ItemCompleted(codex_app_server_protocol::ItemCompletedNotification {
++                                            thread_id: done.thread_id.clone(),
++                                            turn_id: done.turn.id.clone(),
++                                            item: item.clone(),
++                                            content_token_count: None,
++                                            completed_at_ms: done.turn.completed_at.unwrap_or_default().saturating_mul(1000),
++                                        })
++                                    );
++                                }
++                            }
++                            t3_recovery::notice(&mut *event_processor, "recovered", "history");
++                        }
++                    }
+                     // Exec announces the review before Git resolves its target. If setup
+                     // fails, no task exists to send the matching completion.
+                     if let ServerNotification::ItemCompleted(item) = &notification
+@@ -2359,6 +2431,7 @@ async fn maybe_backfill_turn_completed_items(
+                 }
+             };
+             for entry in page.data {
++                anyhow::ensure!(entry.turn_id == payload.turn.id, "unexpected turn in history");
+                 match ThreadItem::try_from(entry) {
+                     Ok(item) => items.push(item),
+                     Err(err) => {
