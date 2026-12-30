@@ -176,6 +176,13 @@ const make = Effect.gen(function* () {
     questionCursor?: string,
   ) {
     const { caller, limits } = yield* forwardingCaller(scope);
+    if (toolName === "t3_thread_launch" && caller?.temporary === true) {
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message:
+          "This thread is temporary, and a thread started in a linked environment would keep a copy of its work there. Do the work here, or ask the user to choose Keep thread first.",
+      });
+    }
     const encoded = (yield* Schema.encodeUnknownEffect(parameters as Schema.Encoder<unknown>)(
       params,
     ).pipe(Effect.mapError(unavailable))) as Record<string, unknown>;
@@ -198,7 +205,7 @@ const make = Effect.gen(function* () {
         : {
             environmentId: scope.environmentId,
             threadId: caller.id,
-            title: caller.title,
+            title: caller.temporary === true ? "Temporary thread" : caller.title,
           };
     return yield* peers.call({
       environmentId,
