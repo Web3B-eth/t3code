@@ -1,8 +1,8 @@
 diff --git a/exec/src/remote_tests.rs b/exec/src/remote_tests.rs
-index c5bcfc0..f7d9531 100644
+index c5bcfc0..8774057 100644
 --- a/exec/src/remote_tests.rs
 +++ b/exec/src/remote_tests.rs
-@@ -11,11 +11,13 @@ async fn cloud_exec_only_replaces_output_after_recovering_the_completed_turn() -
+@@ -11,11 +11,14 @@ async fn cloud_exec_only_replaces_output_after_recovering_the_completed_turn() -
  {
      let dir = tempfile::tempdir()?;
      let path = dir.path().join("last-message");
@@ -15,13 +15,14 @@ index c5bcfc0..f7d9531 100644
 +        (true, None, None),
 +        (true, None, Some("inProgress")),
 +        (true, None, Some("completed")),
++        (true, None, Some("probe")),
 +        (false, None, None),
 +        (false, Some(-32602), None),
 +        (false, Some(-32000), None),
      ] {
          std::fs::write(&path, "previous output")?;
          let input = vec![codex_app_server_protocol::UserInput::Text {
-@@ -47,7 +49,7 @@ async fn cloud_exec_only_replaces_output_after_recovering_the_completed_turn() -
+@@ -47,7 +50,7 @@ async fn cloud_exec_only_replaces_output_after_recovering_the_completed_turn() -
                      ..Default::default()
                  }
              );
@@ -30,7 +31,7 @@ index c5bcfc0..f7d9531 100644
              "thread": {
                  "id": "thread", "sessionId": "thread", "preview": "", "ephemeral": false,
                  "modelProvider": "openai", "createdAt": 0, "updatedAt": 0, "historyMode": "paginated",
-@@ -56,7 +58,8 @@ async fn cloud_exec_only_replaces_output_after_recovering_the_completed_turn() -
+@@ -56,7 +59,8 @@ async fn cloud_exec_only_replaces_output_after_recovering_the_completed_turn() -
              },
              "model": "chosen", "modelProvider": "openai", "cwd": "/workspace",
              "approvalPolicy": "never", "approvalsReviewer": "user", "sandbox": {"type": "readOnly"},
@@ -40,7 +41,7 @@ index c5bcfc0..f7d9531 100644
 
              let command = commands.recv().await.unwrap();
              let CloudOperation::Request(request) = command.operation else {
-@@ -89,19 +92,49 @@ async fn cloud_exec_only_replaces_output_after_recovering_the_completed_turn() -
+@@ -89,19 +93,79 @@ async fn cloud_exec_only_replaces_output_after_recovering_the_completed_turn() -
              let mut turn =
                  json!({"id":"turn","items":[],"itemsView":"notLoaded","status":"inProgress"});
              command.response.send(Ok(Ok(json!({"turn":turn})))).unwrap();
@@ -52,35 +53,65 @@ index c5bcfc0..f7d9531 100644
 -            .unwrap();
 -            events
 -                .send(AppServerEvent::ServerNotification(Box::new(notification)))
-+            if let Some(status) = restored {
-+                events.send(AppServerEvent::ThreadStreamDisconnected(Box::new(
-+                    serde_json::from_value(json!({
-+                        "threadId":"thread","turnId":"turn","willRetry":true,
-+                        "error":{"message":"stream ended","additionalDetails":"grpc-14"}
-+                    })).unwrap()
-+                ))).unwrap();
-+                let attach = commands.recv().await.unwrap();
-+                let CloudOperation::ResumeDisconnectedThread { thread_id, dispatched, release, require_history, .. } = attach.operation else {
-+                    panic!("recovery must attach without submitting a second prompt");
-+                };
-+                assert_eq!(thread_id, "thread");
-+                assert!(require_history);
-+                dispatched.send(()).unwrap();
-+                attach.response.send(Ok(Ok(settings))).unwrap();
-+                for (cursor, id, next) in [(None, "other", Some("older")), (Some("older"), "turn", None)] {
-+                    let read = commands.recv().await.unwrap();
-+                    assert!(matches!(read.operation, CloudOperation::Request(request)
-+                        if matches!(*request, ClientRequest::ThreadTurnsList { ref params, .. }
-+                            if params.thread_id == "thread" && params.cursor.as_deref() == cursor)));
-+                    read.response.send(Ok(Ok(json!({"data":[{"id":id,"items":[],"itemsView":"notLoaded","status":status}],"nextCursor":next})))).unwrap();
-+                }
-+                if status == "inProgress" {
++            if let Some(scenario) = restored {
++                let mut second = false;
++                loop {
++                    let cause = if second { "refresh" } else { "grpc-14" };
++                    let target = if second && scenario == "inProgress" { "turn" } else { "" };
++                    events.send(AppServerEvent::ThreadStreamDisconnected(Box::new(
++                        serde_json::from_value(json!({
++                            "threadId":"thread","turnId":target,"willRetry":true,
++                            "error":{"message":"stream ended","additionalDetails":cause}
++                        })).unwrap()
++                    ))).unwrap();
++                    if !second && scenario == "completed" {
++                        let outage = commands.recv().await.unwrap();
++                        let CloudOperation::ResumeDisconnectedThread { dispatched, .. } = outage.operation else { panic!("expected attach") };
++                        dispatched.send(()).unwrap();
++                        outage.response.send(Err(std::io::ErrorKind::ConnectionAborted.into())).unwrap();
++                    }
++                    let attach = commands.recv().await.unwrap();
++                    let CloudOperation::ResumeDisconnectedThread { thread_id, dispatched, release, require_history, .. } = attach.operation else {
++                        panic!("recovery must attach without submitting a second prompt");
++                    };
++                    assert_eq!(thread_id, "thread");
++                    assert!(require_history);
++                    dispatched.send(()).unwrap();
++                    attach.response.send(Ok(Ok(settings.clone()))).unwrap();
++                    let terminal = second || scenario == "completed";
++                    let samples = if second { 2 } else { 1 };
++                    for sample in 1..=samples {
++                        let status = if terminal && sample == samples { "completed" } else { "inProgress" };
++                        for (cursor, id, next) in [(None, "other", Some("older")), (Some("older"), "turn", None)] {
++                            let read = commands.recv().await.unwrap();
++                            assert!(matches!(read.operation, CloudOperation::Request(request)
++                                if matches!(*request, ClientRequest::ThreadTurnsList { ref params, .. }
++                                    if params.thread_id == "thread" && params.cursor.as_deref() == cursor)));
++                            read.response.send(Ok(Ok(json!({"data":[{"id":id,"items":[],"itemsView":"notLoaded","status":status}],"nextCursor":next})))).unwrap();
++                        }
++                    }
++                    if terminal {
++                        for phase in [json!("commentary"), json!(null)] {
++                            let read = commands.recv().await.unwrap();
++                            assert!(matches!(read.operation, CloudOperation::Request(request)
++                                if matches!(*request, ClientRequest::ThreadItemsList { ref params, .. } if params.turn_id.as_deref() == Some("turn"))));
++                            read.response.send(Ok(Ok(json!({"data":[{"turnId":"turn","item":{"type":"agentMessage","id":"progress","phase":phase,"text":"Still working"}}]})))).unwrap();
++                        }
++                        break;
++                    }
 +                    let (ack, id) = release.await.unwrap();
 +                    assert_eq!(id.as_deref(), Some("turn"));
 +                    ack.send(Ok(())).unwrap();
++                    if scenario == "probe" {
++                        let probe = commands.recv().await.unwrap();
++                        let CloudOperation::ProbeRestoredTurn { refresh, .. } = probe.operation else { panic!("expected a read-only probe") };
++                        turn["status"] = json!("completed");
++                        probe.response.send(Ok(Ok(json!({"data":[turn]})))).unwrap();
++                        refresh.await.unwrap();
++                    }
++                    second = true;
 +                }
-+            }
-+            if restored != Some("completed") {
++            } else {
 +                turn["status"] = json!("completed");
 +                let notification = serde_json::from_value(json!({
 +                    "method": "turn/completed",
@@ -99,3 +130,12 @@ index c5bcfc0..f7d9531 100644
              );
              if !history_available {
                  history
+@@ -111,7 +175,7 @@ async fn cloud_exec_only_replaces_output_after_recovering_the_completed_turn() -
+                 return;
+             }
+             history.response.send(Ok(Ok(json!({
+-            "data":[{"turnId":"turn","item":{"type":"agentMessage","id":"item","text":"Hello!"}}]
++            "data":[{"turnId":"turn","item":{"type":"agentMessage","id":"item","phase":"final_answer","text":"Hello!"}}]
+         })))).unwrap();
+             let unsubscribe = commands.recv().await.unwrap();
+             assert!(

@@ -45,33 +45,87 @@ async fn find_turn(
     }
 }
 
+fn transient(error: &TypedRequestError) -> bool {
+    matches!(error, TypedRequestError::Transport { source, .. }
+        if matches!(source.kind(), std::io::ErrorKind::ConnectionAborted | std::io::ErrorKind::TimedOut))
+}
+
+// A live attachment need not replay a completion that landed in the gap.
+// The worker invalidates this refresh signal if the attachment changes.
+pub(super) async fn confirm(
+    handle: AppServerRequestHandle,
+    thread: String,
+    id: String,
+) -> anyhow::Result<()> {
+    let AppServerRequestHandle::Cloud(handle) = handle else {
+        anyhow::bail!("Cloud only");
+    };
+    let timeout = Duration::from_secs(15);
+    let mut delay = Duration::from_millis(500);
+    loop {
+        tokio::time::sleep(delay).await;
+        let probe = handle.probe_restored_turn(thread.clone(), &id, timeout);
+        match tokio::time::timeout(timeout, probe).await {
+            Ok(Ok(Some(refresh))) => {
+                // A concurrent loss can already have retired the attachment.
+                let _ = refresh.send(());
+                return Ok(());
+            }
+            Ok(Err(error)) if !transient(&error) => anyhow::bail!("history unavailable"),
+            _ => delay = (delay * 2).min(Duration::from_secs(30)),
+        }
+    }
+}
+
 pub(super) async fn recover(
     client: &AppServerClient,
     ids: &mut RequestIdSequencer,
     thread: &str,
     id: &str,
+    terminal_seen: bool,
 ) -> anyhow::Result<Option<Turn>> {
     let AppServerRequestHandle::Cloud(handle) = client.request_handle() else {
         anyhow::bail!("Cloud only");
     };
-    // This API only attaches. Dropping the guard abandons the replacement.
-    let (settings, release) = handle
-        .resume_disconnected_thread(thread.to_owned(), true, Duration::from_secs(15))
-        .await?;
+    // Only retry transport failures within the caller's deadline. Policy and
+    // account errors must end recovery immediately.
+    let mut delay = Duration::from_millis(500);
+    let (settings, release) = loop {
+        match handle
+            .resume_disconnected_thread(thread.to_owned(), true, Duration::from_secs(15))
+            .await
+        {
+            Ok(held) => break held,
+            Err(error) if transient(&error) => {
+                tokio::time::sleep(delay).await;
+                delay = (delay * 2).min(Duration::from_secs(5));
+            }
+            Err(error) => return Err(error.into()),
+        }
+    };
     anyhow::ensure!(
         settings.is_some_and(|s| s.thread.id == thread),
         "attachment unavailable"
     );
-    let turn = find_turn(client, ids, thread, id).await?;
-    if turn.status != TurnStatus::InProgress {
-        // Use exec's normal paginated completion backfill, even when another
-        // client has since started a newer turn.
+    let mut turn = find_turn(client, ids, thread, id).await?;
+    // After the worker consumes a restored turn's completion, its saved
+    // header can lag. Reinstalling here would wait for an event already seen.
+    while terminal_seen && turn.status == TurnStatus::InProgress {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        turn = find_turn(client, ids, thread, id).await?;
+    }
+    if turn.status == TurnStatus::InProgress {
+        release.install(Some(id.to_owned())).await?;
+        return Ok(None);
+    }
+    // Hold the replacement for the login and network checks on every page.
+    // A saved header can precede the answer. Never promote progress text.
+    for delay in [0, 500, 1000, 2000, 4000] {
+        tokio::time::sleep(Duration::from_millis(delay)).await;
         let mut done = ServerNotification::TurnCompleted(TurnCompletedNotification {
             thread_id: thread.to_owned(),
-            turn,
+            turn: turn.clone(),
         });
-        // Keep the replacement held through the history reads. This also keeps
-        // Codex's current-login and network-permit checks on every page.
         maybe_backfill_turn_completed_items(
             false,
             ThreadHistoryMode::Paginated,
@@ -83,9 +137,16 @@ pub(super) async fn recover(
         let ServerNotification::TurnCompleted(mut done) = done else {
             unreachable!()
         };
-        done.turn.items_view = TurnItemsView::Full;
-        return Ok(Some(done.turn));
+        if done.turn.status != TurnStatus::Completed
+            || done.turn.items.iter().any(|item| {
+                matches!(&item.payload, ThreadItemPayload::AgentMessage {
+                phase: Some(codex_protocol::models::MessagePhase::FinalAnswer), text, ..
+            } if !text.trim().is_empty())
+            })
+        {
+            done.turn.items_view = TurnItemsView::Full;
+            return Ok(Some(done.turn));
+        }
     }
-    release.install(Some(id.to_owned())).await?;
-    Ok(None)
+    anyhow::bail!("final reply unavailable")
 }

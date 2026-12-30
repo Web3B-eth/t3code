@@ -315,7 +315,9 @@ export const createCodexCloudAdapter = Effect.fn("CodexCloudAdapter.create")(fun
                     });
                     const message = {
                       reconnecting:
-                        "Disconnected from Codex Cloud. The remote turn may still be running. Reconnecting…",
+                        event.cause === "refresh"
+                          ? "Retrieving the completed Codex Cloud reply…"
+                          : "Disconnected from Codex Cloud. The remote turn may still be running. Reconnecting…",
                       connected: "Reconnected to the running Codex Cloud turn.",
                       recovered: "Recovered the Codex Cloud turn from history.",
                       lost: "Could not restore the Codex Cloud connection. The turn may still be running remotely.",
