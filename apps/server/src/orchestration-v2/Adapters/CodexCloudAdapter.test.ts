@@ -83,6 +83,11 @@ const input = fs.readFileSync(0, "utf8");
 const prompt = input.replace(/^<t3_cloud_context>[\s\S]*?<\/t3_cloud_context>\n\n/u, "");
 fs.appendFileSync(process.env.TEST_CODEX_INVOCATIONS, JSON.stringify({ args, prompt: input, cwd: process.cwd() }) + "\n");
 const emit = (event) => console.log(JSON.stringify(event));
+if (prompt === "active") {
+  console.error("Error: remote thread already has an active turn");
+  process.exitCode = 1;
+  return;
+}
 if (prompt === "disconnect-before-start") {
   console.error("Error: app-server stream disconnected: Cloud stream ended. Reopen the conversation to reconnect.");
   process.exitCode = 1;
@@ -92,6 +97,15 @@ emit({ type: "thread.started", thread_id: "${UUID}" });
 emit({ type: "turn.started" });
 const command = { id: "item_0", type: "command_execution", command: "pwd", aggregated_output: "", exit_code: null };
 emit({ type: "item.started", item: { ...command, status: "in_progress" } });
+if (prompt === "invalid-diagnostic") {
+  emit({ type: "cloud.connection", state: "lost", cause: "untrusted diagnostic detail" });
+  return;
+}
+if (prompt === "recovery") {
+  for (const state of ["reconnecting", "connected", "recovered"]) {
+    emit({ type: "cloud.connection", state, cause: "grpc-14" });
+  }
+}
 if (prompt === "interaction-disconnect") {
   emit({ type: "item.completed", item: { id: "item_1", type: "error", message: "This cloud turn requested an unsupported interaction. Open it in another client to continue." } });
 }
@@ -189,9 +203,12 @@ const runScenario = Effect.fn("test.runCodexCloudScenario")(function* (input: {
   readonly runtimeMode?: "approval-required";
   readonly closeWhileRunning?: true;
   readonly guarded?: true;
+  readonly companion?: true;
 }) {
   const { name, steps, config = {}, options, runtimeMode } = input;
   const cli = yield* fixture(input.guarded);
+  if (input.companion) cli.env.T3CODE_CODEX_CLOUD_EXEC = cli.binaryPath;
+  else delete cli.env.T3CODE_CODEX_CLOUD_EXEC;
   const modelSelection = { instanceId, model: "fixture-model", ...(options ? { options } : {}) };
   const materialized = yield* materializeFixtureInput({
     scenario: name,
@@ -385,10 +402,22 @@ describe("Codex Cloud exec", () => {
       expectsThread: true,
     },
     {
+      prompt: "invalid-diagnostic",
+      message: "emitted malformed JSONL",
+      failureClass: "provider_error",
+      expectsThread: true,
+    },
+    {
       prompt: "malformed",
       message: "emitted malformed JSONL",
       failureClass: "provider_error",
       expectsThread: true,
+    },
+    {
+      prompt: "active",
+      message: "Cloud does not support steering",
+      failureClass: "provider_error",
+      expectsThread: false,
     },
     {
       prompt: "disconnect-before-start",
@@ -427,7 +456,7 @@ describe("Codex Cloud exec", () => {
   );
 
   it.live.each(["disconnect", "disconnect-eof", "interaction-disconnect"] as const)(
-    "settles a mid-turn Cloud %s as interrupted and keeps the thread resumable",
+    "reports a mid-turn Cloud %s as a lost connection and preserves the Cloud UUID",
     (prompt) =>
       Effect.gen(function* () {
         const { projection, invocations } = yield* runScenario({
@@ -437,13 +466,11 @@ describe("Codex Cloud exec", () => {
             { type: "message", text: "after disconnect" },
           ],
         });
-        expect(projection.runs.map((run) => run.status)).toEqual(["interrupted", "completed"]);
-        expect(projection.turnItems.find((item) => item.type === "error")).toBeUndefined();
-        const interruptResult = projection.turnItems.find(
-          (item) => item.type === "run_interrupt_result",
+        expect(projection.runs.map((run) => run.status)).toEqual(["failed", "completed"]);
+        expect(projection.turnItems.some((item) => item.type === "run_interrupt_result")).toBe(
+          false,
         );
-        const reason =
-          interruptResult?.type === "run_interrupt_result" ? interruptResult.message : null;
+        const reason = projection.turnItems.find((item) => item.type === "error")?.failure.message;
         expect(reason).toContain(UUID);
         if (prompt === "interaction-disconnect") {
           expect(projection.turnItems.find((item) => item.type === "system_notice")).toMatchObject({
@@ -453,7 +480,8 @@ describe("Codex Cloud exec", () => {
           expect(reason).toContain("requested input");
           expect(reason).not.toContain("send a follow-up");
         } else {
-          expect(reason).toContain("send a follow-up");
+          expect(reason).toContain("may still be running");
+          expect(reason).not.toContain("send a follow-up");
         }
         expect(projection.turnItems.find((item) => item.type === "command_execution")?.status).toBe(
           "interrupted",
@@ -462,6 +490,29 @@ describe("Codex Cloud exec", () => {
           { args: ["exec", "--cloud", "--model=fixture-model", "--json", "--", "-"] },
           { args: ["exec", "--cloud", "resume", UUID, "--json", "--", "-"] },
         ]);
+      }).pipe(Effect.scoped, Effect.provide(services)),
+  );
+
+  it.live(
+    "recovers a dropped stream inside one guarded Cloud process without a second submission",
+    () =>
+      Effect.gen(function* () {
+        const { projection, invocations } = yield* runScenario({
+          name: "codex-cloud-recovery",
+          steps: [{ type: "message", text: "recovery" }],
+          guarded: true,
+          companion: true,
+        });
+        expect(yield* invocations).toMatchObject([
+          { args: ["--cloud", "--model=fixture-model", "--json", "--", "-"] },
+        ]);
+        expect(projection.runs.map((run) => run.status)).toEqual(["completed"]);
+        expect(projection.turnItems.filter((item) => item.type === "system_notice")).toMatchObject([
+          { message: "Recovered the Codex Cloud turn from history." },
+        ]);
+        expect(
+          projection.turnItems.filter((item) => item.type === "assistant_message"),
+        ).toMatchObject([{ text: "Reply to recovery" }]);
       }).pipe(Effect.scoped, Effect.provide(services)),
   );
 
