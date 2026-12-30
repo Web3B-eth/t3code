@@ -416,6 +416,23 @@ function messageUpdated(threadId: ThreadId, now: DateTime.Utc, text: string) {
   } satisfies OrchestrationV2DomainEvent;
 }
 
+/** Its goal repeats what the user asked for, as `secret in <thread>`. */
+const providerThreadWithGoal = (threadId: ThreadId, now: DateTime.Utc) =>
+  providerThreadUpdatedEvent(
+    `event:purge:${threadId}:provider`,
+    makeProviderThread(threadId, ProviderThreadId.make(`provider-thread:${threadId}`), now, {
+      goal: { objective: `secret in ${threadId}`, status: "complete", checks: 1 },
+    }),
+  );
+const goalCount = (threadId: ThreadId) =>
+  Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) => sql<{ readonly count: number }>`
+      SELECT COUNT(*) AS count FROM orchestration_v2_projection_provider_threads
+      WHERE thread_id = ${threadId} AND payload_json LIKE '%secret in%'
+    `,
+  ).pipe(Effect.map((rows) => rows[0]?.count));
+
 const writeThread = (thread: OrchestrationV2AppThread, now: DateTime.Utc) =>
   Effect.flatMap(EventSink.EventSinkV2, (sink) =>
     Effect.gen(function* () {
@@ -426,6 +443,7 @@ const writeThread = (thread: OrchestrationV2AppThread, now: DateTime.Utc) =>
       yield* sink.write({
         events: [itemEvent(thread.id, now, itemSpecs[0], 0, `event:purge:${thread.id}:item`)],
       });
+      yield* sink.write({ events: [providerThreadWithGoal(thread.id, now)] });
     }),
   );
 
@@ -816,6 +834,8 @@ it.effect("a deleted thread keeps only its tombstone", () =>
       `,
     );
     assert.equal(leaked[0]?.count, 0);
+    assert.equal(yield* goalCount(deleted.id), 0);
+    assert.equal(yield* goalCount(live.id), 1);
     assert.deepEqual(yield* projections.getThreadProjection(live.id), liveProjection);
     assert.equal(yield* maintenance.purgeDeletedThread(deleted.id), 0);
   }).pipe(Effect.provide(layerTest)),
@@ -937,6 +957,7 @@ it.effect.each([false, true])(
           AND (payload_json LIKE '%reasoning:0%' OR payload_json LIKE ${`%${deleted.title}%`})
       `;
       assert.equal(leaked[0]?.count, 0);
+      assert.equal(yield* goalCount(deleted.id), 0);
       const renamedLeaks = yield* sql<{ readonly count: number }>`
         SELECT COUNT(*) AS count FROM orchestration_events
         WHERE stream_id = ${renamed.id} AND payload_json LIKE ${`%${renamed.title}%`}

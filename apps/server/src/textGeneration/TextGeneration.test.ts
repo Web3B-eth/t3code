@@ -427,3 +427,78 @@ it.effect("a provider update does not hold a branch name past its timeout", () =
     expect((yield* generate).branch).toContain("named");
   }),
 );
+
+it.effect("a temporary thread's text is written by its own provider or not at all", () =>
+  Effect.gen(function* () {
+    const calls: ModelSelection[] = [];
+    const make = (id: string, temporary: boolean): ProviderInstance => {
+      const instanceId = ProviderInstanceId.make(id);
+      const driver = ProviderDriverKind.make(id);
+      return {
+        instanceId,
+        driverKind: driver,
+        continuationIdentity: { driverKind: driver, continuationKey: instanceId },
+        displayName: undefined,
+        enabled: true,
+        snapshot: makeStaticSnapshot({
+          instanceId,
+          driver,
+          enabled: true,
+          installed: true,
+          status: "ready",
+          auth: { status: "authenticated" },
+          version: null,
+          checkedAt: "1970-01-01T00:00:00Z",
+          models: [],
+          slashCommands: [],
+          skills: [],
+        }),
+        orchestrationAdapter: StubAdapter.make({
+          key: instanceId,
+          config: {
+            driver,
+            capabilities: temporary ? { sessions: { temporaryThreads: "optional" } } : {},
+          },
+          calls: Calls.make(Quiescence.makeController().tracker),
+          turns: new Map(),
+        }),
+        textGeneration: makeRecordingTextGeneration(calls, JSON.stringify({ title: "Generated" })),
+      };
+    };
+    const service = yield* TextGeneration.make.pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerProviderInstanceRegistry([make("opencode", true), make("codex", false)]),
+          TextGenerators.layer.pipe(
+            Layer.provide(
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make(() => Effect.die("unexpected http request")),
+              ),
+            ),
+            Layer.provide(NodeServices.layer),
+            Layer.provide(NodeCrypto.layer),
+          ),
+          layerEmptySourceControlRegistry,
+          ProviderInstallationGate.layer,
+        ).pipe(Layer.provideMerge(ServerSettings.layerTest({}))),
+      ),
+    );
+    const title = (id: string) =>
+      service.generateThreadTitle({
+        cwd: "/tmp",
+        message: "hello",
+        linkedContext: "",
+        modelSelection: { instanceId: ProviderInstanceId.make(id), model: "chat-model" },
+        isolatedStorageDir: "/state/temporary-threads/one",
+      });
+    expect(yield* title("opencode")).toEqual({ title: "Generated" });
+    expect(calls.map(({ instanceId }) => instanceId)).toEqual(["opencode"]);
+    for (const refused of ["codex", "missing"]) {
+      expect((yield* title(refused).pipe(Effect.flip)).detail).toBe(
+        "This provider cannot write text for a temporary thread.",
+      );
+    }
+    expect(calls).toHaveLength(1);
+  }),
+);

@@ -72,6 +72,7 @@ import * as Stream from "effect/Stream";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as OpenCode2Client from "./OpenCode2Client.ts";
+import * as IsolatedServers from "./IsolatedServers.ts";
 import * as OpenCode2Server from "./OpenCode2Server.ts";
 import * as PromptImages from "./promptImages.ts";
 import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
@@ -931,7 +932,8 @@ const stepTokenUsage = (step: Tokens, maxTokens: number | undefined, updatedAt: 
 });
 
 export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: ProviderInstanceId) {
-  const server = yield* OpenCode2Server.OpenCode2Server;
+  const sharedServer = yield* OpenCode2Server.OpenCode2Server;
+  const isolatedServers = yield* IsolatedServers.IsolatedServers;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const host = yield* ProviderHost.ProviderHost;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
@@ -958,7 +960,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
   const userMcpPrefixFor = (threadId: string) =>
     userMcpServerPrefix(threadId).pipe(Effect.provideService(Digest.Digest, crypto));
 
-  const borrow = Effect.gen(function* () {
+  const borrow = Effect.fn("OpenCode2Adapter.borrow")(function* (
+    isolatedStorageDir: string | undefined,
+  ) {
+    const server =
+      isolatedStorageDir === undefined
+        ? sharedServer
+        : yield* isolatedServers.serverFor(isolatedStorageDir);
     const lent = yield* Deferred.make<
       OpenCode2Server.OpenCode2Connection,
       OpenCodeRuntime.OpenCodeRuntimeError
@@ -5235,7 +5243,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // Release the borrow on every failure, including reconnect interruption, so spawned servers can idle-stop.
       const scope = yield* Scope.make();
       const { next, stream } = yield* Effect.gen(function* () {
-        const next = yield* borrow.pipe(Effect.provideService(Scope.Scope, scope));
+        const next = yield* borrow(input.isolatedStorageDir).pipe(
+          Effect.provideService(Scope.Scope, scope),
+        );
         const events = next.events.pipe(Effect.provideService(Scope.Scope, scope));
         return { next, stream: yield* whileAlive(next.processExit, events) };
       }).pipe(Effect.onError(() => Scope.close(scope, Exit.void)));
@@ -7696,7 +7706,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       function* (input) {
         const scope = yield* Scope.make();
         yield* Effect.addFinalizer((exit) => Scope.close(scope, exit));
-        const connection = yield* borrow.pipe(Effect.provideService(Scope.Scope, scope));
+        const connection = yield* borrow(input.isolatedStorageDir).pipe(
+          Effect.provideService(Scope.Scope, scope),
+        );
         return yield* openSession(input, { connection, scope });
       },
       (effect, input) =>

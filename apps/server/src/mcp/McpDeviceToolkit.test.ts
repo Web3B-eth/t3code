@@ -29,6 +29,7 @@ import * as DeviceService from "../device/DeviceService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
+import * as TemporaryThreadVisibility from "./temporaryThreadVisibility.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
 
@@ -124,6 +125,7 @@ const seedThread = (
   id: ThreadId,
   title: string,
   status: "running" | "completed",
+  temporary?: boolean,
 ) => {
   const runId = RunId.make(`run:${id}`);
   return Effect.gen(function* () {
@@ -136,6 +138,7 @@ const seedThread = (
         ...McpToolAccessTestkit.liveThreadShell(id),
         projectId,
         title,
+        ...(temporary === undefined ? {} : { temporary }),
       }).thread,
     });
     yield* projections.apply({
@@ -235,6 +238,7 @@ const makeToolkitLayer = <SeedError = never>(
     }),
   );
   return McpHttpServer.layerDeviceToolkit.pipe(
+    Layer.provide(TemporaryThreadVisibility.layer),
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
     Layer.provideMerge(layerSeed),
     Layer.provideMerge(layerDevices),
@@ -586,6 +590,7 @@ describe("device targeting across hosts", () => {
       const gone = ThreadId.make("thread-deleted");
       const running = ThreadId.make("thread-running");
       const waking = ThreadId.make("thread-waking");
+      const hidden = ThreadId.make("thread-temporary");
       const released: Array<string> = [];
       return run(
         [],
@@ -596,13 +601,13 @@ describe("device targeting across hosts", () => {
             expect(released).toEqual([idle, gone]);
             const { quickStart } = result.structuredContent as { quickStart: string };
             expect(quickStart.split("\n")[0]).toBe(
-              "Threads 'Fix login' (thread-running), 'Nightly check' (thread-waking) also have this device open and may be driving it. If a command fails with DEVICE_IN_USE, open another device from device_list or wait for those threads.",
+              "Threads 'Fix login' (thread-running), 'Nightly check' (thread-waking), thread-temporary also have this device open and may be driving it. If a command fails with DEVICE_IN_USE, open another device from device_list or wait for those threads.",
             );
           }),
         {
           agentClaims: (opened) =>
             Effect.succeed(
-              [idle, gone, running, waking].map((holder) => ({
+              [idle, gone, running, waking, hidden].map((holder) => ({
                 ...session(opened.hostId, opened.deviceId, "ios"),
                 threadId: holder,
               })),
@@ -627,6 +632,7 @@ describe("device targeting across hosts", () => {
             { kind: "background_task", taskId: "claude-scheduled-wakeup" },
           ]);
           yield* seedThread(projections, running, "Fix login", "running");
+          yield* seedThread(projections, hidden, "Private question", "running", true);
         }),
       );
     },

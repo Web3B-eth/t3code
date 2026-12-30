@@ -75,6 +75,8 @@ function Picker(props: {
   thread: EnvironmentThreadShell;
   runtime: Parameters<typeof useComposerSelection>[0]["activeRuntime"];
   model?: string;
+  target?: ProviderInstanceId;
+  offer?: NonNullable<Parameters<typeof useComposerSelection>[0]["offerTemporaryContinuation"]>;
   settings?: UnifiedSettings;
   providers?: ReadonlyArray<ServerProvider>;
   draftTarget?: Parameters<typeof useComposerSelection>[0]["composerDraftTarget"];
@@ -82,6 +84,7 @@ function Picker(props: {
   const { onProviderModelSelectStable } = useComposerSelection({
     environmentId,
     composerDraftTarget: props.draftTarget ?? scopeThreadRef(environmentId, props.thread.id),
+    ...(props.offer ? { offerTemporaryContinuation: props.offer } : {}),
     draftThread: null,
     activeThread: props.thread,
     activeRuntime: props.runtime,
@@ -103,7 +106,7 @@ function Picker(props: {
       type="button"
       onClick={() =>
         onProviderModelSelectStable(
-          props.thread.modelSelection.instanceId,
+          props.target ?? props.thread.modelSelection.instanceId,
           props.model ?? stored.model,
         )
       }
@@ -112,6 +115,44 @@ function Picker(props: {
     </button>
   );
 }
+
+it("leaves the planner unchanged until the user chooses to stay", async () => {
+  const { setModelSelection } = setup();
+  setModelSelection.mockResolvedValue(AsyncResult.success(undefined));
+  const thread = { ...cursorThread("plan-only"), itemCount: 2 };
+  const target = ProviderInstanceId.make("private");
+  const offer =
+    vi.fn<NonNullable<Parameters<typeof useComposerSelection>[0]["offerTemporaryContinuation"]>>();
+  appAtomRegistry.set(shellAtom(thread.id), thread);
+  await using _screen = await render(
+    <AppAtomRegistryProvider>
+      <Picker
+        thread={thread}
+        runtime={null}
+        target={target}
+        model="auto-smart"
+        offer={offer}
+        providers={[
+          ...providers,
+          { ...providers[0]!, instanceId: target, temporaryThreads: "default" },
+        ]}
+      />
+    </AppAtomRegistryProvider>,
+  );
+  await page.getByRole("button", { name: "Pick the model" }).click();
+  expect(offer).toHaveBeenCalledWith(
+    expect.objectContaining({ instanceId: target }),
+    expect.any(Function),
+  );
+  expect(setModelSelection).not.toHaveBeenCalled();
+  const selected = () =>
+    useComposerDraftStore.getState().getComposerDraft(scopeThreadRef(environmentId, thread.id))
+      ?.activeProvider;
+  expect(selected()).not.toBe(target);
+  offer.mock.calls[0]![1]();
+  expect(selected()).toBe(target);
+  expect(setModelSelection).not.toHaveBeenCalled();
+});
 
 it("saves a re-picked model again when its first save failed", async () => {
   const { setModelSelection } = setup();

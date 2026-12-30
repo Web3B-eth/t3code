@@ -13,6 +13,7 @@ import {
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as DeviceService from "../../../device/DeviceService.ts";
@@ -259,10 +260,15 @@ const settleClaims = Effect.fn("handlers.settleClaims")(function* (opened: {
     // Read once the device lifecycle lock is held, so a holder that resumed while the release
     // queued for the lock keeps its session. An unreadable thread is treated as running.
     const idle = threads.getThreadShell(claim.threadId).pipe(
+      // Not the caller's own look: a temporary thread hidden from it can still be running.
+      Effect.updateContext(Context.omit(McpInvocationContext.McpInvocationContext)<never>),
       Effect.option,
       Effect.map((shell) => {
         const thread = Option.getOrUndefined(shell);
-        holder = thread ? `'${slicePrefix(thread.title, 64)}' (${thread.id})` : claim.threadId;
+        holder =
+          thread && thread.temporary !== true
+            ? `'${slicePrefix(thread.title, 64)}' (${thread.id})`
+            : claim.threadId;
         return (
           Option.isSome(shell) &&
           (!thread ||

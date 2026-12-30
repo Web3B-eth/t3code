@@ -68,6 +68,8 @@ export interface ThreadTitleGenerationInput {
   message: string;
   projectTitle?: string | undefined;
   previousTitle?: string | undefined;
+  /** Set for a temporary thread: only this provider may answer, and it stores everything here. */
+  isolatedStorageDir?: string | undefined;
   forkSource?: ThreadTitleForkSource | undefined;
   /** Titles of the existing threads the message names by chip, link, or id. */
   referencedThreadTitles?: ReadonlyArray<string> | undefined;

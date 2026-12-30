@@ -155,6 +155,7 @@ const thread = {
   hasPendingApprovals: false,
   hasPendingUserInput: false,
   pendingRequestId: "request-1",
+  temporary: undefined as boolean | undefined,
   session: null as { status: string } | null,
   latestTurn: { turnId: "turn", state: "running", completedAt: null as string | null },
 };
@@ -169,6 +170,7 @@ function toV2ThreadShell(input: typeof thread) {
     id: input.id,
     projectId: "project",
     title: input.title,
+    ...(input.temporary === undefined ? {} : { temporary: input.temporary }),
     providerInstanceId: "codex",
     modelSelection: { instanceId: "codex", model: "gpt-5.4" },
     runtimeMode: "full-access",
@@ -298,6 +300,14 @@ it("notifies for a request added while a cursor-only snapshot keeps the thread l
   registry.set(noRequestsAtom, new Map([["thread", "approval"]]));
   await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
   expect(TestNotification.sent[0]?.title).toBe("Approval needed");
+});
+
+it("keeps a temporary thread's title out of system notifications", async () => {
+  await using app = setup();
+  app.start();
+  state.shells.set("one", shell({ temporary: true, hasPendingApprovals: true }));
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  expect(TestNotification.sent[0]?.options.body).toBe("Temporary thread");
 });
 
 it.each(["hasPendingApprovals"] as const)(

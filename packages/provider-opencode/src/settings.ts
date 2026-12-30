@@ -50,13 +50,22 @@ export const OpenCodeSettings = makeProviderSettingsSchema(
         },
       }),
     ),
+    temporaryByDefault: Schema.Boolean.pipe(
+      Schema.withDecodingDefault(Effect.succeed(false)),
+      Schema.annotateKey({
+        title: "Start threads as temporary",
+        description:
+          "Settling a temporary thread deletes it. Needs OpenCode 2 started by T3 Code. You can change this for each new thread.",
+        providerSettingsForm: { control: "switch" },
+      }),
+    ),
     customModels: Schema.Array(CustomModelSetting).pipe(
       Schema.withDecodingDefault(Effect.succeed([])),
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
   },
   {
-    order: ["binaryPath", "serverUrl", "serverPassword"],
+    order: ["binaryPath", "serverUrl", "serverPassword", "temporaryByDefault"],
   },
 );
 export type OpenCodeSettings = typeof OpenCodeSettings.Type;

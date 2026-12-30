@@ -1907,6 +1907,8 @@ export const layer = Layer.effect(
                         text: prompt,
                         attachments: [],
                       },
+                      // Nobody is there to keep what a scheduled run found.
+                      temporary: false,
                       createdBy: active.createdBy,
                       creationSource: active.creationSource,
                     }),

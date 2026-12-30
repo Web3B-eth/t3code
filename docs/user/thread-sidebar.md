@@ -37,6 +37,27 @@ On web and desktop, drag from **Settle**, **Un-settle** or **Wake** across sever
 
 ![Dragging down from one thread's Settle button selects the threads below it; releasing settles all of them and the Settled count goes up](./images/drag-to-settle.webp)
 
+## Temporary threads
+
+Settling a temporary thread deletes it, instead of moving it to **Settled**. Use one when the conversation should not stay on the server's disk. It needs [OpenCode 2 started by T3 Code](./providers-opencode.md#temporary-threads).
+
+- **Start** (web/desktop): Click **Temporary** beside the permission mode of a new thread. To start every OpenCode thread this way, turn on **Settings → Providers → OpenCode → Start threads as temporary**. Threads that an agent, a scheduled task or the `t3` command starts do not follow that setting.
+- **Settle**: Web and desktop ask before they delete the thread. Automatic settlement and the mobile apps do not ask. To keep a thread from settling by itself, set **Auto-settle behavior → Never**.
+- **Keep**: Choose **Keep thread** in the thread's header or menu. It then settles like any other thread. **Make temporary again** reverses this, unless the thread has moved to another provider since. Un-settle a settled thread first.
+- **Forks, side chats, and subagents** are temporary too. Side chats and subagents go when their parent thread is deleted. A fork is a thread of its own, and still shows the messages it took from a thread that is gone.
+- **Linked machines**: Agents in a temporary thread cannot start or schedule work on a [linked machine](./remote-access.md), which would keep a copy. Choose **Keep thread** first. They can still message a thread that already exists there, and that message stays in it.
+- Message search and other agents cannot find a temporary thread. Its own subagents and side chats can, and so can an agent that started it. While it exists, you can still find it by title. T3 Code writes its title with the thread's own provider, does not name its branch after the conversation, and keeps no offline copy of it in the app.
+
+Deleting removes the conversation, its files in T3 Code's data folder, and everything OpenCode stored for it. It does not remove:
+
+- Your model provider's own records, and anything the agent did outside the conversation: files it wrote, commits, pull requests, and messages to other threads.
+- The thread's worktree, if it has uncommitted changes. Other worktrees follow your usual cleanup settings.
+- Copies of changed files that Git holds for the thread's checkpoints, until Git cleans up unused data.
+- A message you left unsent in another browser or app, with any reply it quotes.
+- Copies in backups of the disk.
+
+While the thread exists, any program that runs under your user account can read it.
+
 ## Link a pull request
 
 Open PRs matching the branch link automatically. Right-click a PR link on web or desktop to link or unlink it. By default, seven idle days or a merged or closed PR can settle a thread. Other open linked PRs prevent PR-based settlement. Active work and pending input block automatic settlement.

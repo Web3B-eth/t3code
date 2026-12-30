@@ -90,6 +90,7 @@ const thread = (
     readonly linkedPullRequest?: ThreadLinkedPullRequest;
     readonly branchPullRequest?: ThreadLinkedPullRequest;
     readonly issues?: ReadonlyArray<ThreadIssueLink>;
+    readonly temporary?: boolean;
   } = {},
 ): OrchestrationV2DomainEvent => ({
   id: EventId.make(`created:${threadId}`),
@@ -113,6 +114,7 @@ const thread = (
     branchPullRequest: overrides.branchPullRequest ?? null,
     ...(overrides.issues === undefined ? {} : { issues: overrides.issues }),
     activeProviderThreadId: null,
+    ...(overrides.temporary === undefined ? {} : { temporary: overrides.temporary }),
     ...(overrides.delegatedFrom === undefined ? {} : { delegatedFrom: overrides.delegatedFrom }),
     ...(overrides.departed === true
       ? {
@@ -416,6 +418,37 @@ it.layer(layerTest)("ThreadSearch", (it) => {
       yield* projections.apply(message(threadId, "sync", "assistant", "edited reply"));
       assert.deepEqual(yield* threadIds("finished"), []);
       assert.deepEqual(yield* threadIds("edited"), [threadId]);
+    }),
+  );
+
+  it.effect("leaves a temporary thread out of the index until it is kept", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const project = ProjectId.make("project:search-temporary");
+      const threadId = ThreadId.make("thread:temporary");
+      yield* createProject(project);
+      yield* projections.apply(thread(threadId, project, { temporary: true }));
+      yield* projections.apply(message(threadId, "temporary", "user", "Ask about marzipan"));
+      const threadIds = (query: string) =>
+        search.search({ query }).pipe(Effect.map(({ matches }) => matches.map((m) => m.threadId)));
+      const indexed = sql<{ readonly message_id: string }>`
+        SELECT message_id FROM orchestration_v2_projection_messages
+        WHERE rowid IN (
+          SELECT rowid FROM orchestration_v2_message_search
+          WHERE orchestration_v2_message_search MATCH 'marzipan'
+        )
+      `.pipe(Effect.map((rows) => rows.length));
+      assert.equal(yield* indexed, 0);
+      assert.deepEqual(yield* threadIds("marzipan"), []);
+
+      yield* projections.apply(thread(threadId, project, { temporary: false }));
+      assert.equal(yield* indexed, 1);
+      assert.deepEqual(yield* threadIds("marzipan"), [threadId]);
+
+      yield* projections.apply(thread(threadId, project, { temporary: true }));
+      assert.equal(yield* indexed, 0);
     }),
   );
 

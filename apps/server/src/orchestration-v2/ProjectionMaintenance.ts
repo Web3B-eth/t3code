@@ -118,6 +118,10 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       CASE WHEN json_type(payload_json, '$.promptSequence') = 'integer'
         THEN json_extract(payload_json, '$.promptSequence') END
     END`;
+    // Usage history still reads these rows. Decoding fills in what is missing here.
+    const withoutProviderThreadText = sql`json_remove(
+      payload_json, '$.goal', '$.pendingBackgroundTasks', '$.nativeMetadata.title'
+    )`;
     const isRunning = sql`(
       CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.status') END
     ) IS 'running'`;
@@ -662,6 +666,11 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             RETURNING 1 AS purged
           `);
         }
+        yield* sql`
+          UPDATE orchestration_v2_projection_provider_threads
+          SET payload_json = ${withoutProviderThreadText}
+          WHERE thread_id = ${threadId} AND json_valid(payload_json) AND ${stillDeleted}
+        `;
         // Keep only what the pruner keeps for any stream: replay still delivers the deletion.
         yield* drain(sql`
           DELETE FROM orchestration_events
@@ -772,6 +781,11 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
               yield* sql`DELETE FROM ${sql(table)} WHERE thread_id = ${threadId}`;
               purged += yield* readChanges();
             }
+            yield* sql`
+              UPDATE orchestration_v2_projection_provider_threads
+              SET payload_json = ${withoutProviderThreadText}
+              WHERE thread_id = ${threadId} AND json_valid(payload_json)
+            `;
             yield* sql`
               DELETE FROM orchestration_events
               WHERE application_event_version = 2

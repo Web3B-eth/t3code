@@ -192,6 +192,16 @@ const make = Effect.gen(function* () {
       params,
     ).pipe(Effect.mapError(unavailable))) as Record<string, unknown>;
     const { environmentId: _target, ...args } = encoded;
+    const startsWork =
+      toolName === "t3_thread_launch" ||
+      (toolName === "schedule_task" && args.prompt !== undefined);
+    if (startsWork && caller?.temporary === true) {
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message:
+          "This thread is temporary, and work started in a linked environment would keep a copy there. Do the work here, or ask the user to choose Keep thread first.",
+      });
+    }
     yield* assertWithinLinkAccess(environmentId, args.runtimeMode);
     // A pending upload lives here, so it cannot go with the call.
     if (Array.isArray(args.attachments) && args.attachments.length > 0) {
@@ -210,7 +220,7 @@ const make = Effect.gen(function* () {
         : {
             environmentId: scope.environmentId,
             threadId: caller.id,
-            title: caller.title,
+            title: caller.temporary === true ? "Temporary thread" : caller.title,
           };
     return yield* peers.call({
       environmentId,
