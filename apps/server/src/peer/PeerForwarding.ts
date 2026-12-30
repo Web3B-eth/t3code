@@ -176,17 +176,20 @@ const make = Effect.gen(function* () {
     questionCursor?: string,
   ) {
     const { caller, limits } = yield* forwardingCaller(scope);
-    if (toolName === "t3_thread_launch" && caller?.temporary === true) {
-      return yield* new OrchestratorMcpFailure({
-        code: "invalid_request",
-        message:
-          "This thread is temporary, and a thread started in a linked environment would keep a copy of its work there. Do the work here, or ask the user to choose Keep thread first.",
-      });
-    }
     const encoded = (yield* Schema.encodeUnknownEffect(parameters as Schema.Encoder<unknown>)(
       params,
     ).pipe(Effect.mapError(unavailable))) as Record<string, unknown>;
     const { environmentId: _target, ...args } = encoded;
+    const startsWork =
+      toolName === "t3_thread_launch" ||
+      (toolName === "schedule_task" && args.prompt !== undefined);
+    if (startsWork && caller?.temporary === true) {
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message:
+          "This thread is temporary, and work started in a linked environment would keep a copy there. Do the work here, or ask the user to choose Keep thread first.",
+      });
+    }
     yield* assertWithinLinkAccess(environmentId, args.runtimeMode);
     // A pending upload lives here, so it cannot go with the call.
     if (Array.isArray(args.attachments) && args.attachments.length > 0) {
