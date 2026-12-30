@@ -1871,7 +1871,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const saveComposerImageEditStable = useStableCallback(saveComposerImageEdit);
   const addImageComment: AddImageComment = async (annotation, markedImage) => {
-    if (questionAttachmentTarget || speechInput.freezesEditor) return false;
+    if (questionAttachmentTarget) return false;
     const draftKey = attachmentTargetKeyRef.current;
     return pendingDraftWork.stageAttachment(draftKey, async () => {
       const prepared = await prepareImageForAttachment(
@@ -4694,7 +4694,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         });
       },
       getAttachmentTargetKey: () => attachmentTargetKeyRef.current,
-      addImageComment: addImageCommentStable,
+      addImageComment: async (...comment) =>
+        !speechInput.freezesEditor && addImageCommentStable(...comment),
       attachmentLimitFor: (threadRef, file) => {
         if (!composerBelongsToThread(threadRef)) return null;
         // Images are compressed during intake, so only the app ceiling applies before reading.
