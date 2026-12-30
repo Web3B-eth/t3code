@@ -198,7 +198,7 @@ import {
   clipboardImageNotReady,
 } from "./composerAttachmentFiles";
 import { readResizeImageAttachments } from "../../hooks/useResizeImageAttachments";
-import { prepareImageForAttachment } from "../../lib/imageCompression";
+import { prepareImageForAttachment, readFileAsDataUrl } from "../../lib/imageCompression";
 import {
   releaseAttachmentUpload,
   releaseDraftAttachment,
@@ -314,6 +314,7 @@ import {
   submitComposerDraft,
 } from "./composerSubmission";
 import { ComposerPromptLengthValidation } from "./ComposerPromptLengthValidation";
+import type { AddImageComment } from "./ImageComment";
 import { notifyIfDraftWorkPending, pendingDraftWork } from "./pendingDraftWork";
 import { importComposerThreadAttachment } from "./composerThreadImport";
 import { observeResize } from "~/lib/observeResize";
@@ -440,6 +441,8 @@ export interface ChatComposerHandle {
     options?: { readonly focus?: boolean; readonly reservedDraftKey?: string },
   ) => Promise<boolean> | null;
   getAttachmentTargetKey: () => string;
+  /** Adds a comment on an image as one chip that owns its marked-up copy. */
+  addImageComment: AddImageComment;
   /** The largest such file `threadRef`'s composer stages, or why it can't; null for another thread. */
   attachmentLimitFor: (
     threadRef: ScopedThreadRef,
@@ -1867,6 +1870,36 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     return stored ? { src: stored.previewUrl, file: stored.file } : null;
   };
   const saveComposerImageEditStable = useStableCallback(saveComposerImageEdit);
+  const addImageComment: AddImageComment = async (annotation, markImage) => {
+    if (questionAttachmentTarget) return false;
+    const draftKey = attachmentTargetKeyRef.current;
+    return pendingDraftWork.stageAttachment(draftKey, async () => {
+      const prepared = await prepareImageForAttachment(
+        await markImage(),
+        PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+        { resize: readResizeImageAttachments() },
+      ).catch(() => null);
+      if (!prepared?.ok) return false;
+      const { file } = prepared;
+      await readComposerImageBytes(file);
+      // An annotation finds its image by sharing its id, and must not land without it.
+      const [added] = addComposerDraftImages(composerDraftTarget, [
+        {
+          type: "image",
+          id: annotation.id,
+          name: file.name,
+          mimeType: file.type,
+          sizeBytes: file.size,
+          previewUrl: await readFileAsDataUrl(file),
+          file,
+        },
+      ]);
+      if (!added) return false;
+      addComposerDraftPreviewAnnotation(composerDraftTarget, annotation);
+      return true;
+    });
+  };
+  const addImageCommentStable = useStableCallback(addImageComment);
   // Stable after the callbacks it reads, so the compiler can cache the actions every chip reads.
   const expandImageStable = useStableCallback(expandComposerImage);
   const composerContextActions = { ...composerContextActionsBase, expandImage: expandImageStable };
@@ -4654,6 +4687,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         });
       },
       getAttachmentTargetKey: () => attachmentTargetKeyRef.current,
+      addImageComment: async (...comment) =>
+        !speechInput.freezesEditor && addImageCommentStable(...comment),
       attachmentLimitFor: (threadRef, file) => {
         if (!composerBelongsToThread(threadRef)) return null;
         // Images are compressed during intake, so only the app ceiling applies before reading.

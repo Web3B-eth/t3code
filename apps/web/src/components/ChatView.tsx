@@ -383,6 +383,7 @@ import {
 } from "./chat/composerPromptHistory";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
+import type { AddImageComment } from "./chat/ImageComment";
 import { pendingDraftWork } from "./chat/pendingDraftWork";
 import {
   BranchRestoreConfirmHost,
@@ -3918,6 +3919,18 @@ export default function ChatView(props: ChatViewProps) {
         pendingDraftWork.end(draftKey);
       });
   });
+  const addImageComment = useStableCallback(async (...comment: Parameters<AddImageComment>) => {
+    if (
+      !canAttachPreviewFile ||
+      currentRouteThreadKeyRef.current !== routeThreadKey ||
+      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
+      isRevertingCheckpoint ||
+      isSendBusy ||
+      composerSendHeld
+    )
+      return false;
+    return composerRef.current?.addImageComment(...comment) ?? false;
+  });
   const steerShortcuts = effectiveShortcutsForCommand(keybindings, "thread.steerQueuedMessage", {
     context: { terminalFocus: false },
   });
@@ -5150,6 +5163,7 @@ export default function ChatView(props: ChatViewProps) {
       <ExpandedImageDialogHost
         threadKey={routeThreadKey}
         onAttachFile={canAttachPreviewFile ? onAttachPreviewFile : undefined}
+        onAddComment={canAttachPreviewFile ? addImageComment : undefined}
       />
     </div>
   );
