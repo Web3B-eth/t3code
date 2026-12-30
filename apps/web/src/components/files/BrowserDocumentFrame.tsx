@@ -392,6 +392,8 @@ export function HtmlRenderDocument(props: {
   /** The page has reported in and finished loading, so it is not an error or cut page. */
   readonly onComplete?: () => void;
   readonly onUnhandledEscape?: () => void;
+  readonly inert?: boolean;
+  readonly onLoad?: (() => void) | undefined;
   /** Keeps the page's scrollIntoView calls from scrolling the host, for frames inline in the chat. */
   readonly containScroll?: boolean | undefined;
   /** Reports fullscreen changes so virtualized rows can stay mounted. */
@@ -399,6 +401,7 @@ export function HtmlRenderDocument(props: {
 }) {
   const theme = useHtmlRenderTheme();
   const [selection, setSelection] = useState<ReturnType<typeof readHtmlRenderSelection>>(null);
+  if (props.inert && selection !== null) setSelection(null);
   const tooLong = selection && selection.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
   const menuRef = useRef<HTMLDivElement>(null);
   const citeButtonRef = useRef<HTMLButtonElement>(null);
@@ -612,11 +615,13 @@ export function HtmlRenderDocument(props: {
         sandbox="allow-scripts allow-forms"
         // Lets a page's video or image viewer take the screen.
         allow="fullscreen"
+        inert={props.inert}
         loading={props.onUnhandledEscape === undefined ? "lazy" : "eager"}
         onLoad={(event) => {
           setLoaded(true);
           setSelection(null);
           report("hasLoaded");
+          props.onLoad?.();
           const frame = event.currentTarget;
           // A navigation can leave the frame element focused while keys still go to the old document.
           if (
