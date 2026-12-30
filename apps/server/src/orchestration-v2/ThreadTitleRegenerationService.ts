@@ -157,6 +157,21 @@ const make = Effect.gen(function* () {
       : { title, history: context.message };
   });
 
+  const titleStorage = Effect.fn("ThreadTitleRegenerationService.titleStorage")(function* (
+    thread: OrchestrationV2AppThread,
+  ) {
+    if (thread.temporary === undefined) return undefined;
+    const { instanceId } = thread.modelSelection;
+    const { providerThreads } = yield* threads.getThreadRecords(thread.id, ["providerThreads"]);
+    // Only a provider the thread ran on is known to hold a copy, which stops the thread from
+    // becoming temporary again. A title must not leave one anywhere else.
+    if (!providerThreads.some(({ providerInstanceId }) => providerInstanceId === instanceId)) {
+      return yield* temporaryStorage.directoryFor(thread);
+    }
+    const adapter = yield* providerAdapters.get(instanceId);
+    return yield* TemporaryThreadStorage.directoryIn(temporaryStorage, adapter, thread);
+  });
+
   const execute: ThreadTitleRegenerationService["Service"]["execute"] = Effect.fn(
     "ThreadTitleRegenerationService.execute",
   )(function* (input) {
@@ -226,14 +241,7 @@ const make = Effect.gen(function* () {
       const worktreeExists =
         worktreePath !== null &&
         (yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => false)));
-      const isolatedStorageDir =
-        projection.thread.temporary === undefined
-          ? undefined
-          : yield* TemporaryThreadStorage.directoryIn(
-              temporaryStorage,
-              yield* providerAdapters.get(projection.thread.modelSelection.instanceId),
-              projection.thread,
-            );
+      const isolatedStorageDir = yield* titleStorage(projection.thread);
       const result = yield* textGeneration.generateThreadTitle({
         cwd: worktreeExists ? worktreePath : project.value.workspaceRoot,
         message: context.message,
