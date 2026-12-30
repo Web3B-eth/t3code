@@ -1482,14 +1482,22 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           conflicting: false,
           wakes: 0,
         };
-        const rerun = (checksPending: boolean | undefined, reran: boolean) =>
+        const rerun = (
+          checksPending: boolean | undefined,
+          reran: boolean,
+          passedChecks?: string[],
+        ) =>
           Effect.gen(function* () {
             const harness = yield* makeHarness({
               thread: {
                 ...branchThread,
                 pullRequests: [
                   makeLink(42, {
-                    watch: checksPending === undefined ? watch : { ...watch, checksPending },
+                    watch: {
+                      ...watch,
+                      ...(passedChecks && { passed: true, passedChecks }),
+                      ...(checksPending === undefined ? {} : { checksPending }),
+                    },
                   }),
                 ],
               },
@@ -1501,11 +1509,23 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             return yield* Ref.get(harness.commands);
           });
         expect(yield* rerun(false, true)).toMatchObject([
-          { type: "thread.pull-request-watch.checks-reopen", threadId: THREAD_ID },
+          {
+            type: "thread.pull-request-watch.checks-reopen",
+            threadId: THREAD_ID,
+            rerun: {
+              host: "github.com",
+              repository: "t3tools/t3code",
+              number: 42,
+              checks: ["test"],
+            },
+          },
         ]);
         // Nothing re-ran, or the watch has no answer to clear.
         expect(yield* rerun(false, false)).toEqual([]);
         expect(yield* rerun(undefined, true)).toEqual([]);
+        // A pass already told is one to clear, so the rerun's own pass wakes the agent.
+        expect(yield* rerun(undefined, true, ["test"])).toHaveLength(1);
+        expect(yield* rerun(undefined, true, ["lint"])).toEqual([]);
       }),
     );
 

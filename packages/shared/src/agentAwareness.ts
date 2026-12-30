@@ -138,6 +138,7 @@ export interface ProjectThreadAwarenessV2Input {
     | "pendingRuntimeRequest"
     | "settledOverride"
     | "status"
+    | "temporary"
     | "title"
     | "updatedAt"
   >;
@@ -190,7 +191,8 @@ export function projectThreadAwarenessV2(
     environmentId,
     threadId: thread.id,
     projectTitle: project.title,
-    threadTitle: thread.title,
+    // Push notifications leave this machine and stay on the phone after the thread is deleted.
+    threadTitle: thread.temporary === true ? "Temporary thread" : thread.title,
     phase,
     headline: headlineForPhase(phase),
     ...(detail === undefined ? {} : { detail }),

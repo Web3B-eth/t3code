@@ -77,6 +77,7 @@ import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.
 import { makeRun } from "../../testkit/PersistenceFixtures.ts";
 import { layerRealGit } from "../../testkit/ProviderTurnStartFixtures.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
+import * as TemporaryThreadStorage from "./TemporaryThreadStorage.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -1268,6 +1269,65 @@ it.effect("ProviderSessionManagerV2 closes every live session for a provider ins
           idleTimeoutMs: 60_000,
           eventStreamsEnded,
         }),
+      ),
+    );
+  }),
+);
+
+it.effect("closes the sessions of a temporary thread's folder, and no others", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const open = Effect.fn("test.open")(function* (id: string, temporary: boolean) {
+        const threadId = ThreadId.make(id);
+        const created = yield* makeThreadCreatedEvent({ idAllocator, threadId, now });
+        yield* eventSink.write({
+          events: [
+            created.type === "thread.created" && temporary
+              ? { ...created, payload: { ...created.payload, temporary } }
+              : created,
+          ],
+        });
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        return providerSessionId;
+      });
+      const deleted = yield* open("temporary-deleted", true);
+      const other = yield* open("temporary-other", true);
+      const ordinary = yield* open("ordinary", false);
+
+      yield* manager.closeIsolated("/isolated/temporary-deleted");
+
+      assert.isTrue(Option.isNone(yield* manager.get(deleted)));
+      assert.isTrue(Option.isSome(yield* manager.get(other)));
+      assert.isTrue(Option.isSome(yield* manager.get(ordinary)));
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          capabilities: {
+            ...CodexProviderCapabilities,
+            sessions: { ...CodexProviderCapabilities.sessions, temporaryThreads: "optional" },
+          },
+        }).pipe(
+          Layer.provide(
+            Layer.succeed(TemporaryThreadStorage.TemporaryThreadStorage, {
+              directoryFor: ({ temporary, lineage }) =>
+                Effect.succeed(
+                  temporary === undefined ? undefined : `/isolated/${lineage.rootThreadId}`,
+                ),
+              release: () => Effect.void,
+              finish: () => Effect.void,
+            }),
+          ),
+        ),
       ),
     );
   }),

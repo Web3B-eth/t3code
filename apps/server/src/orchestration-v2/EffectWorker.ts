@@ -38,6 +38,7 @@ import * as ProviderTurnControlService from "./ProviderTurnControlService.ts";
 import * as ProviderTurnStartService from "./ProviderTurnStartService.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
+import * as TemporaryThreadStorage from "./TemporaryThreadStorage.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
@@ -119,6 +120,7 @@ export const layerExecutor: Layer.Layer<
   Effect.gen(function* () {
     const runFinalization = yield* RunFinalizationService.RunFinalizationService;
     const resourceCleanup = yield* ResourceCleanupService.ResourceCleanupService;
+    const temporaryStorage = yield* TemporaryThreadStorage.TemporaryThreadStorage;
     const checkpointRollback = yield* CheckpointRollbackService.CheckpointRollbackServiceV2;
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const providerTurnControl = yield* ProviderTurnControlService.ProviderTurnControlServiceV2;
@@ -737,8 +739,9 @@ export const layerExecutor: Layer.Layer<
             );
           }
           case "thread-content.purge":
-            return projectionMaintenance.purgeDeletedThread(effect.threadId).pipe(
-              Effect.asVoid,
+            return temporaryStorage.release(effect.threadId, providerSessions.closeIsolated).pipe(
+              Effect.andThen(projectionMaintenance.purgeDeletedThread(effect.threadId)),
+              Effect.andThen(temporaryStorage.finish(effect.threadId)),
               Effect.mapError(
                 (cause) =>
                   new OrchestrationEffectExecutionError({

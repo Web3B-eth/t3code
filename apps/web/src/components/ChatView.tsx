@@ -30,6 +30,7 @@ import {
 import { usePullRequestDraftThread } from "./chat/usePullRequestDraftThread";
 import { usePullRequestLinking } from "../hooks/usePullRequestLinking";
 import { environmentFileUploadLimit } from "./chat/composerAttachmentFiles";
+import { TemporaryContinuationDialog } from "./chat/TemporaryContinuationDialog";
 import { useComposerSelection } from "./chat/useComposerSelection";
 import { useComposerFocus } from "./chat/useComposerFocus";
 import { useProjectCloneBanner } from "./chat/useProjectCloneBanner";
@@ -154,6 +155,7 @@ import {
   workflowOpeningParentThreadId,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import {
+  canForkFromRun,
   getUserQueuedThreadRuns,
   hasPendingMergeBack,
   threadCanSteer,
@@ -266,6 +268,8 @@ import {
 } from "./chat/ThreadHandoffBanner";
 import { BranchToolbar, type BranchToolbarHandle } from "./BranchToolbar";
 import { ComposerContextPermissions } from "./ComposerContextPermissions";
+import { ComposerContextTemporary } from "./ComposerContextTemporary";
+import { draftTemporaryControl } from "./chat/draftTemporary";
 import { makeWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
 import { isEditableFocused } from "../lib/editableFocus";
 import { backgroundVoiceInput, hasPresentedActiveVoiceInput } from "../speech/voiceInputSession";
@@ -379,6 +383,7 @@ import {
 } from "./chat/composerPromptHistory";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
+import type { AddImageComment } from "./chat/ImageComment";
 import { pendingDraftWork } from "./chat/pendingDraftWork";
 import {
   BranchRestoreConfirmHost,
@@ -3609,6 +3614,14 @@ export default function ChatView(props: ChatViewProps) {
       toastManager.add({ type: "info", title: messages(FORK_UNAVAILABLE) });
     else if (consumeCommand()) await onForkFromRunStable(target);
   });
+  const [handoff, setHandoff] = useState<{
+    key: string;
+    selection: ModelSelection;
+    stay: () => void;
+  } | null>(null);
+  if (handoff && handoff.key !== routeThreadKey) setHandoff(null);
+  // A completed planning run can end with a proposed plan and no assistant message.
+  const continuationRun = serverProjection?.runs.find((run) => run.id === serverLatestRun?.runId);
   const onForkLatest = forkTarget ? forkLatest : undefined;
   const onCompactContext = () => {
     if (compactDisabled) return;
@@ -3623,6 +3636,19 @@ export default function ChatView(props: ChatViewProps) {
     onStartFromOriginChange,
     openProviderSetupStable,
   } = useComposerSelection({
+    offerTemporaryContinuation: (selection, stay) => {
+      if (
+        embedded ||
+        serverProjection?.thread.lineage.sideChat ||
+        continuationRun?.providerInstanceId === selection.instanceId
+      ) {
+        stay();
+        return;
+      }
+      const composer = composerRef.current;
+      if (composer?.isModelPickerOpen()) composer.toggleModelPicker();
+      setHandoff({ key: routeThreadKey, selection, stay });
+    },
     environmentId,
     composerDraftTarget,
     draftThread,
@@ -3661,6 +3687,17 @@ export default function ChatView(props: ChatViewProps) {
     scrollToEnd,
     setThreadError,
   });
+  const temporaryControl = draftTemporaryControl({
+    choice: draftThread?.temporary,
+    activeProvider: activeProviderStatus,
+    multipleModelSelections,
+    providers: providerStatuses,
+  });
+  const onDraftTemporaryChange = (temporary: boolean) => {
+    setDraftThreadContext(composerDraftTarget, { temporary });
+    scheduleComposerFocusStable();
+  };
+
   const { onSend, captureDetachedSend } = useComposerSend({
     environmentId,
     workspaceMissing: missingWorkspace !== null,
@@ -3800,6 +3837,35 @@ export default function ChatView(props: ChatViewProps) {
   const onExpandDraftImage = useStableCallback((preview: ExpandedImagePreview) => {
     openExpandedImagePreview(routeThreadKey, preview);
   });
+  const canCommentOnHtml =
+    canOperateThread &&
+    composerMounted &&
+    isServerThread &&
+    displayedTimelineKey === routeThreadKey;
+  const addHtmlComment = useStableCallback(
+    (threadKey: string, citation: AssistantCitation, focus: boolean) => {
+      const composer = composerRef.current;
+      if (
+        !canCommentOnHtml ||
+        currentRouteThreadKeyRef.current !== threadKey ||
+        composerDraftTargetKey !== threadKey ||
+        composer?.getAttachmentTargetKey() !== threadKey ||
+        !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
+        isRevertingCheckpoint ||
+        isSendBusy ||
+        composerSendHeld ||
+        pendingUserInputs.length > 0
+      )
+        return false;
+      // Text after a table row or a closing code fence becomes part of it, so start a new paragraph.
+      const lastLine = promptRef.current.trimEnd().split("\n").at(-1) ?? "";
+      const separator = /\||^\s*(?:`{3}|~{3})/.test(lastLine) ? "\n\n" : "";
+      return composer.insertTextAtEnd(
+        separator + formatAssistantCitationForComposer(citation, citation.comment),
+        { ensureLeadingBoundary: separator === "", focus },
+      );
+    },
+  );
   const canAttachPreviewFile =
     canOperateThread &&
     supportsAttachmentUploads &&
@@ -3852,6 +3918,18 @@ export default function ChatView(props: ChatViewProps) {
         if (!staged) invalidatePendingSubmit(draftKey);
         pendingDraftWork.end(draftKey);
       });
+  });
+  const addImageComment = useStableCallback(async (...comment: Parameters<AddImageComment>) => {
+    if (
+      !canAttachPreviewFile ||
+      currentRouteThreadKeyRef.current !== routeThreadKey ||
+      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
+      isRevertingCheckpoint ||
+      isSendBusy ||
+      composerSendHeld
+    )
+      return false;
+    return composerRef.current?.addImageComment(...comment) ?? false;
   });
   const steerShortcuts = effectiveShortcutsForCommand(keybindings, "thread.steerQueuedMessage", {
     context: { terminalFocus: false },
@@ -4192,6 +4270,38 @@ export default function ChatView(props: ChatViewProps) {
       ref={setWorkspaceLayoutElement}
       className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background"
     >
+      {handoff && handoff.key === routeThreadKey ? (
+        <TemporaryContinuationDialog
+          model={
+            providerStatuses
+              .find((provider) => provider.instanceId === handoff.selection.instanceId)
+              ?.models.find((model) => model.slug === handoff.selection.model)?.name ??
+            handoff.selection.model
+          }
+          grouped={serverConfig?.settings.threadGroupsEnabled === true}
+          canContinue={Boolean(
+            forkEnabled &&
+            continuationRun &&
+            canForkFromRun(continuationRun) &&
+            latestRunSettled &&
+            continuationRun.providerInstanceId !== handoff.selection.instanceId,
+          )}
+          canCreateWorktree={Boolean(workspacePath && activeThreadBranch && canWriteSourceControl)}
+          close={() => setHandoff(null)}
+          stay={handoff.stay}
+          start={(separate) => {
+            if (continuationRun)
+              void onForkFromRunStable({
+                sourceThreadId: activeThread.id,
+                runId: continuationRun.id,
+                continuation: {
+                  modelSelection: handoff.selection,
+                  newWorktree: separate,
+                },
+              });
+          }}
+        />
+      ) : null}
       {embedded ? null : (
         <DeviceSetupDialogHost threadKey={activeThreadKey} threadRef={activeThreadRef} />
       )}
@@ -4408,6 +4518,7 @@ export default function ChatView(props: ChatViewProps) {
                   onRevertToTurnCount={onRevertTimelineTurnStable}
                   onUseArtifactTemplate={insertArtifactTemplateStable}
                   onSendAppMessage={sendAppMessageStable}
+                  onAddHtmlComment={canCommentOnHtml ? addHtmlComment : undefined}
                   isRevertingCheckpoint={isRevertingCheckpoint}
                   onImageExpand={onExpandTimelineImageStable}
                   onFileOpen={openFileAttachmentStable}
@@ -4763,21 +4874,29 @@ export default function ChatView(props: ChatViewProps) {
                                     ? {}
                                     : {
                                         trailing: (
-                                          <ComposerContextPermissions
-                                            environmentId={environmentId}
-                                            runtimeMode={runtimeMode}
-                                            supportedRuntimeModes={draftSupportedRuntimeModes(
-                                              activeProviderStatus?.supportedRuntimeModes,
-                                              multipleModelSelections,
-                                              providerStatuses,
-                                            )}
-                                            instanceId={draftRuntimeModeLimitsInstance(
-                                              activeProviderStatus?.instanceId,
-                                              multipleModelSelections,
-                                            )}
-                                            cwd={gitCwd}
-                                            onRuntimeModeChange={handleRuntimeModeChangeStable}
-                                          />
+                                          <div className="ms-auto flex min-w-0 shrink-0 items-center gap-1">
+                                            {temporaryControl ? (
+                                              <ComposerContextTemporary
+                                                {...temporaryControl}
+                                                onPressedChange={onDraftTemporaryChange}
+                                              />
+                                            ) : null}
+                                            <ComposerContextPermissions
+                                              environmentId={environmentId}
+                                              runtimeMode={runtimeMode}
+                                              supportedRuntimeModes={draftSupportedRuntimeModes(
+                                                activeProviderStatus?.supportedRuntimeModes,
+                                                multipleModelSelections,
+                                                providerStatuses,
+                                              )}
+                                              instanceId={draftRuntimeModeLimitsInstance(
+                                                activeProviderStatus?.instanceId,
+                                                multipleModelSelections,
+                                              )}
+                                              cwd={gitCwd}
+                                              onRuntimeModeChange={handleRuntimeModeChangeStable}
+                                            />
+                                          </div>
                                         ),
                                       })}
                                 />
@@ -5044,6 +5163,7 @@ export default function ChatView(props: ChatViewProps) {
       <ExpandedImageDialogHost
         threadKey={routeThreadKey}
         onAttachFile={canAttachPreviewFile ? onAttachPreviewFile : undefined}
+        onAddComment={canAttachPreviewFile ? addImageComment : undefined}
       />
     </div>
   );

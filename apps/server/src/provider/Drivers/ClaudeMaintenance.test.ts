@@ -33,7 +33,7 @@ const snapshot: ServerProvider = {
 };
 
 const fixture = Effect.fn("ClaudeMaintenance.test.fixture")(function* (
-  install: "native" | "npm" = "native",
+  install: "native" | "xdgNative" | "npm" = "native",
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -44,9 +44,13 @@ const fixture = Effect.fn("ClaudeMaintenance.test.fixture")(function* (
       : path.join(directory, ".local/bin/claude");
   // Unix native installs link the launcher to a versioned binary.
   const realBinaryPath =
-    install === "native"
-      ? path.join(directory, ".local/share/claude/versions/2.1.314")
-      : binaryPath;
+    install === "npm"
+      ? binaryPath
+      : path.join(
+          directory,
+          install === "xdgNative" ? "xdg/data" : ".local/share",
+          "claude/versions/2.1.314",
+        );
   yield* fs.makeDirectory(path.dirname(realBinaryPath), { recursive: true });
   yield* fs.writeFileString(realBinaryPath, "#!/bin/sh\n");
   yield* fs.chmod(realBinaryPath, 0o755);
@@ -78,7 +82,9 @@ const fixture = Effect.fn("ClaudeMaintenance.test.fixture")(function* (
         : fs.readDirectory(file),
   });
   return {
+    directory,
     fs,
+    testFs,
     settingsPath,
     npmProbes,
     makeResolution: makeClaudeMaintenanceResolution({
@@ -123,6 +129,49 @@ const fixture = Effect.fn("ClaudeMaintenance.test.fixture")(function* (
 });
 
 it.layer(NodeServices.layer)("ClaudeMaintenance", (it) => {
+  it.effect.each(["instance", "server"] as const)(
+    "updates the launcher and reads its channel when PATH selects the $0 install",
+    (owner) =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const { directory, fs, testFs } = yield* fixture(
+          owner === "instance" ? "xdgNative" : "native",
+        );
+        const other = yield* fs.makeTempDirectoryScoped();
+        const config = path.join(directory, ".claude");
+        yield* fs.makeDirectory(config);
+        yield* fs.writeFileString(
+          path.join(config, "settings.json"),
+          '{"autoUpdatesChannel":"stable"}',
+        );
+        const resolve = yield* makeClaudeMaintenanceResolution({
+          binaryPath: "claude",
+          env: {
+            PATH: path.join(directory, ".local/bin"),
+            HOME: owner === "instance" ? directory : other,
+            CLAUDE_CONFIG_DIR: other,
+          },
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, testFs),
+          Effect.provideService(HostProcess.Platform, "linux"),
+          Effect.provideService(HostProcess.Environment, {
+            HOME: owner === "server" ? directory : other,
+            XDG_DATA_HOME: other,
+          }),
+          Effect.provideService(
+            HttpClient.HttpClient,
+            HttpClient.make(() => Effect.die("unexpected request")),
+          ),
+        );
+        const maintenance = yield* resolve();
+        expect(maintenance.update?.env).toEqual({
+          HOME: directory,
+          XDG_DATA_HOME: path.join(directory, owner === "instance" ? "xdg/data" : ".local/share"),
+        });
+        expect(maintenance.latestVersionCacheKey).toMatch(/\/stable$/);
+      }),
+  );
+
   it.effect.each([
     {
       name: "stable channel",

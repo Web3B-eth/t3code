@@ -200,6 +200,7 @@ import {
   buildDraftActionMenuItems,
   buildGroupMenuItems,
   buildSidebarThreadMenuItems,
+  threadTemporaryChoice,
   canMarkLatestRunUnread,
   joinMenuGroups,
   isThreadTriageAction,
@@ -1039,6 +1040,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const {
     settleThread,
+    confirmTemporarySettle,
+    setThreadTemporary,
     unsettleThread,
     snoozeThread,
     unsnoozeThread,
@@ -1965,15 +1968,28 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const attemptSettle = (
     threadRef: ScopedThreadRef,
-    opts: { coSettlingKeys?: ReadonlySet<string> } = {},
+    opts: {
+      coSettlingKeys?: ReadonlySet<string>;
+      /** The answer for every temporary thread settling together. */
+      temporaryConfirmation?: Promise<boolean> | null;
+    } = {},
   ) => {
     void (async () => {
       const threadKey = scopedThreadKey(threadRef);
       if (settlingThreadKeysRef.current.has(threadKey)) return;
       settlingThreadKeysRef.current.add(threadKey);
+      const thread = threadByKeyRef.current.get(threadKey);
+      const confirmation =
+        thread && threadTemporaryChoice(thread) === true
+          ? (opts.temporaryConfirmation ?? confirmTemporarySettle([threadRef]))
+          : null;
+      if (confirmation !== null && !(await confirmation)) {
+        settlingThreadKeysRef.current.delete(threadKey);
+        return;
+      }
       const navigateAfterSettle = planForwardNavigation(threadKey, opts.coSettlingKeys);
       if (navigateAfterSettle) departRouteThread(threadKey);
-      const result = await settleThread(threadRef);
+      const result = await settleThread(threadRef, { confirmed: confirmation !== null });
       settlingThreadKeysRef.current.delete(threadKey);
       if (result._tag === "Failure") {
         stayOnRouteThread(threadKey);
@@ -2016,10 +2032,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   useEffect(() => registerAdvanceToNextThread(planNextThreadStable), [planNextThreadStable]);
   const settleThreads = (threadKeys: readonly string[]) => {
     const coSettlingKeys = new Set(threadKeys);
-    for (const threadKey of threadKeys) {
+    const settling = threadKeys.flatMap((threadKey) => {
       const thread = threadByKeyRef.current.get(threadKey);
-      if (!thread || thread.settledOverride === "settled") continue;
-      attemptSettle(scopeThreadRef(thread.environmentId, thread.id), { coSettlingKeys });
+      return !thread || thread.settledOverride === "settled"
+        ? []
+        : [scopeThreadRef(thread.environmentId, thread.id)];
+    });
+    const temporaryConfirmation = confirmTemporarySettle(settling);
+    for (const threadRef of settling) {
+      attemptSettle(threadRef, { coSettlingKeys, temporaryConfirmation });
     }
   };
   const attemptUnsettle = (threadRef: ScopedThreadRef) => {
@@ -3453,6 +3474,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   readCanMoveThreads(threadRef.environmentId),
                 canTurnIntoProject: canTurnThreadIntoProject(threadRef),
                 canRename: !fromSearch,
+                temporary: threadTemporaryChoice(thread),
                 // With Labs off, an open window still offers its way back.
                 canPopout: threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut),
                 isPoppedOut: wasPoppedOut,
@@ -3512,6 +3534,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "unsettle":
             attemptUnsettle(threadRef);
             return;
+          case "keep":
+          case "make-temporary": {
+            const result = await setThreadTemporary(threadRef, clicked.value === "make-temporary");
+            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+              const error = squashAtomCommandFailure(result);
+              toastManager.add(
+                stackedThreadToast({
+                  type: "error",
+                  title:
+                    clicked.value === "keep"
+                      ? gt`Failed to keep thread`
+                      : gt`Failed to make thread temporary`,
+                  description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
+                }),
+              );
+            }
+            return;
+          }
           case "unsnooze":
             attemptUnsnooze(threadRef);
             return;

@@ -9,6 +9,7 @@ import { OwnerWindowContext } from "../../lib/ownerWindow";
 import { isMacPlatform } from "~/lib/utils";
 import { PortalContainerContext } from "../ui/portal-container";
 import { ExpandedImageDialog } from "./ExpandedImageDialog";
+import type { AddImageComment } from "./ImageComment";
 import { ZoomableImage } from "./ZoomableImage";
 
 describe("ExpandedImageDialog", () => {
@@ -443,5 +444,57 @@ describe("ExpandedImageDialog", () => {
     const modKey = isMacPlatform(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
     await press("z", modKey);
     expect(overlay.querySelector("text")).toBeNull();
+  });
+
+  it("attaches a copy marked where the reader dragged, and keeps the note until it is taken", async () => {
+    const canvas = new OffscreenCanvas(800, 400);
+    const context = canvas.getContext("2d")!;
+    context.fillStyle = "#0000ff";
+    context.fillRect(0, 0, 800, 400);
+    const src = URL.createObjectURL(await canvas.convertToBlob({ type: "image/png" }));
+    using _src = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    const onAddComment = vi.fn<AddImageComment>(async () => true).mockResolvedValueOnce(false);
+    await using _screen = await render(
+      <ExpandedImageDialog
+        preview={{ images: [{ src, name: "shot.png" }], index: 0 }}
+        onClose={vi.fn()}
+        onAddComment={onAddComment}
+      />,
+      // Commenting never reads or changes the route.
+      { router: false },
+    );
+
+    await userEvent.click(page.getByRole("button", { name: "Comment" }));
+    const surface = page.getByRole("group", { name: "Click to pin or drag to mark an area" });
+    await expect.element(surface).toBeVisible();
+    const { width, height } = surface.element().getBoundingClientRect();
+    await userEvent.dragAndDrop(surface, surface, {
+      sourcePosition: { x: width / 4, y: height / 4 },
+      targetPosition: { x: width / 2, y: height / 2 },
+    });
+    const note = page.getByRole("textbox", { name: "Add a comment" });
+    await userEvent.fill(note, "Too dark");
+    const add = page.getByRole("button", { name: "Add to chat" });
+    await userEvent.click(add);
+    await expect.element(page.getByRole("alert")).toBeVisible();
+    await expect.element(note).toHaveValue("Too dark");
+    await userEvent.click(add);
+    await expect.element(surface).not.toBeInTheDocument();
+
+    const [annotation, markImage] = onAddComment.mock.lastCall!;
+    expect(annotation).toMatchObject({ comment: "Too dark", pageTitle: "shot.png" });
+    const bitmap = await createImageBitmap(await markImage());
+    context.drawImage(bitmap, 0, 0);
+    const isRed = (x: number, y: number) => {
+      const [red, , blue] = context.getImageData(x, y, 1, 1).data;
+      return red! > 200 && blue! < 120;
+    };
+    expect([bitmap.width, bitmap.height]).toEqual([800, 400]);
+    expect([isRed(200, 150), isRed(300, 100), isRed(300, 150), isRed(600, 300)]).toEqual([
+      true,
+      true,
+      false,
+      false,
+    ]);
   });
 });

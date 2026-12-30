@@ -50,13 +50,31 @@ export const OpenCodeSettings = makeProviderSettingsSchema(
         },
       }),
     ),
+    temporaryByDefault: Schema.Boolean.pipe(
+      Schema.withDecodingDefault(Effect.succeed(false)),
+      Schema.annotateKey({
+        title: "Start threads as temporary",
+        description:
+          "Settling a temporary thread deletes it. Needs OpenCode 2 started by T3 Code. You can change this for each new thread.",
+        providerSettingsForm: { control: "switch" },
+      }),
+    ),
+    limitT3Tools: Schema.Boolean.pipe(
+      Schema.withDecodingDefault(Effect.succeed(false)),
+      Schema.annotateKey({
+        title: "Limit T3 Code tools",
+        description:
+          "Agents get only T3 Code's pull request, CI, issue and secret tools, with shorter instructions. Your own MCP servers are not affected.",
+        providerSettingsForm: { control: "switch" },
+      }),
+    ),
     customModels: Schema.Array(CustomModelSetting).pipe(
       Schema.withDecodingDefault(Effect.succeed([])),
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
   },
   {
-    order: ["binaryPath", "serverUrl", "serverPassword"],
+    order: ["binaryPath", "serverUrl", "serverPassword", "temporaryByDefault", "limitT3Tools"],
   },
 );
 export type OpenCodeSettings = typeof OpenCodeSettings.Type;

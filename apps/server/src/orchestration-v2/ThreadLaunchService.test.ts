@@ -2,6 +2,7 @@ import { assert, it } from "@effect/vitest";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { CommandId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { isTemporaryWorktreeBranch } from "@t3tools/shared/git";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -57,6 +58,7 @@ interface LaunchFixtureOptions {
   readonly taskFolders?: Layer.Layer<TaskFolders.TaskFolders>;
   readonly generateBranchName?: TextGeneration.TextGeneration["Service"]["generateBranchName"];
   readonly serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
+  readonly adapter?: ProviderAdapter.ProviderAdapter["Service"];
 }
 
 const makeLaunchFixture = (options: LaunchFixtureOptions) => {
@@ -82,7 +84,7 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
     prefix: "t3-launch-test-",
     name: "thread-launch",
     baseDir: options.workspaceRoot,
-    adapterRegistry: ProviderAdapterRegistry.layerFromAdapters([codexAdapter]),
+    adapterRegistry: ProviderAdapterRegistry.layerFromAdapters([options.adapter ?? codexAdapter]),
     ...(options.serverSettings === undefined ? {} : { settings: options.serverSettings }),
   });
   const overrides = Layer.mergeAll(
@@ -312,6 +314,53 @@ it.live("bounds concurrent first launches to one thread per command and replays 
       }).pipe(Effect.provide(fixture.layer));
     }),
   ),
+);
+
+it.live(
+  "names a new worktree's branch after the conversation, unless the thread is temporary",
+  () =>
+    withGitRepo("launch-branch-name-", ({ repo, git }) =>
+      Effect.gen(function* () {
+        const named: Array<string> = [];
+        const fixture = makeLaunchFixture({
+          workspaceRoot: repo,
+          adapter: {
+            ...codexAdapter,
+            getCapabilities: () =>
+              Effect.succeed({
+                ...CodexProviderCapabilities,
+                sessions: { ...CodexProviderCapabilities.sessions, temporaryThreads: "optional" },
+              }),
+          },
+          generateBranchName: ({ message }) =>
+            Effect.sync(() => {
+              named.push(message);
+              return { branch: "t3/generated" };
+            }),
+        });
+        yield* Effect.gen(function* () {
+          const launches = yield* ThreadLaunch.ThreadLaunchService;
+          for (const [message, temporary] of [
+            ["private", true],
+            ["ordinary", false],
+          ] as const) {
+            const { threadId } = yield* launches.launch({
+              ...launchInput({
+                command: `command:launch:${message}`,
+                message,
+                workspace: { type: "worktree", baseRef: "main" },
+              }),
+              temporary,
+            });
+            yield* preparationSettled(threadId);
+          }
+        }).pipe(Effect.provide(fixture.layer));
+        assert.deepEqual(named, ["ordinary"]);
+        const branches = yield* git.listLocalBranchNames(repo).pipe(Effect.orDie);
+        assert.lengthOf(branches.filter(isTemporaryWorktreeBranch), 1);
+        assert.include(branches, "t3/generated");
+      }),
+    ),
 );
 
 it.live(

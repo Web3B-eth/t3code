@@ -1,10 +1,12 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import "~/index.css";
 // The route loads ChatView lazily; importing it here keeps its first transform out of the timeout.
 import "~/components/ChatView";
+import { openExpandedImagePreview } from "~/components/chat/ExpandedImageDialog";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { useRightPanelStore } from "~/rightPanelStore";
 import {
@@ -144,13 +146,13 @@ async function openThreadWithBrowser(threadIds: ReadonlyArray<string>) {
   await using stack = new AsyncDisposableStack();
   const threads = threadIds.map((id) => threadWithHistory(id, 1));
   stack.use(installFakeEnvironment(threads, { acceptCommands: true }));
-  stack.use(await openApp(`/${ENVIRONMENT_ID}/${threads[0]!.id}`));
+  const { router } = stack.use(await openApp(`/${ENVIRONMENT_ID}/${threads[0]!.id}`));
   await expect.element(page.getByText(`Answer 0 for ${threadIds[0]}.`)).toBeVisible();
   useRightPanelStore
     .getState()
     .openBrowser(scopeThreadRef(ENVIRONMENT_ID, threads[0]!.id), "tab-1");
   // Unmounts the app, then the fake environment, as the tests' own bindings did.
-  return { app: stack.move(), threads };
+  return { app: stack.move(), router, threads };
 }
 
 const draftOf = (threadId: string) =>
@@ -206,3 +208,38 @@ it.each(["screenshot", "recording"] as const)(
     await expect.element(page.getByText("Unable to add to chat")).not.toBeInTheDocument();
   },
 );
+
+it("keeps an image comment in its own thread when the reader leaves while it is added", async () => {
+  setup();
+  const { app, router, threads } = await openThreadWithBrowser(["thread-comment", "thread-other"]);
+  await using _app = app;
+  const [commented, other] = threads;
+  const key = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, commented!.id));
+  const canvas = new OffscreenCanvas(400, 200);
+  canvas.getContext("2d")!.fillRect(0, 0, 400, 200);
+  const src = URL.createObjectURL(await canvas.convertToBlob({ type: "image/png" }));
+  using _src = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+  openExpandedImagePreview(key, { images: [{ src, name: "shot.png" }], index: 0 });
+  const viewer = page.getByRole("dialog", { name: "Expanded image preview" });
+  await userEvent.click(viewer.getByRole("button", { name: "Comment", exact: true }));
+  await userEvent.click(page.getByRole("group", { name: "Click to pin or drag to mark an area" }));
+  const note = page.getByRole("textbox", { name: "Add a comment" });
+  await userEvent.fill(note, "Too dark");
+  const { promise: gate, resolve: finish } = Promise.withResolvers<void>();
+  desktop.compression = { started: false, gate };
+
+  await userEvent.click(page.getByRole("button", { name: "Add to chat" }));
+  await vi.waitFor(() => expect(desktop.compression?.started).toBe(true));
+  await expect.element(note).toHaveAttribute("readonly");
+  await expect.element(page.getByRole("button", { name: "Cancel" })).toBeDisabled();
+  await router.navigate({ to: `/${ENVIRONMENT_ID}/${other!.id}` });
+  await expect.element(page.getByText("Answer 0 for thread-other.")).toBeVisible();
+  finish();
+
+  await vi.waitFor(() => {
+    const draft = draftOf(commented!.id);
+    expect(draft?.previewAnnotations.map(({ comment }) => comment)).toEqual(["Too dark"]);
+    expect(draft?.images.map(({ id }) => id)).toEqual([draft?.previewAnnotations[0]?.id]);
+  });
+  expect(draftOf(other!.id)?.previewAnnotations ?? []).toEqual([]);
+});

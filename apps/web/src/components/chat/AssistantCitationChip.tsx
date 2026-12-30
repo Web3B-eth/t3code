@@ -2,6 +2,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import type { ResponseContextRecord } from "@t3tools/contracts/composerContext";
 import {
+  assistantCitationDisplayText,
   assistantCitationLabel,
   serializeAssistantCitation,
 } from "@t3tools/shared/assistantCitations";
@@ -178,7 +179,7 @@ export function AssistantCitationEmbed({
       trailing={trailing}
       preview={
         wholeResponse ? (
-          flat(citation.text)
+          flat(assistantCitationDisplayText(citation))
         ) : (
           <>
             {citation.prefix ? `…${flat(citation.prefix)}` : null}

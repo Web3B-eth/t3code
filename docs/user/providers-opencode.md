@@ -16,6 +16,32 @@ T3 Code detects your installed version automatically. OpenCode 1.x has **Limited
 - **External server**: Set **Server URL** and password in provider settings (does not forward local `OPENCODE_SERVER_PASSWORD`).
 - **Updating a local service**: When **Server URL** points to a local OpenCode background service (using its exact host/port—`127.0.0.1` for `0.0.0.0`, `[::1]` for `[::]`, not `localhost`), T3 Code upgrades the CLI and restarts the service (interrupting active turns; configure service env vars with `opencode service set env <name> <value>`). Other external servers must be restarted manually.
 
+## Continue a conversation privately
+
+With **Start threads as temporary** on, pick an OpenCode model from another provider’s ordinary conversation on desktop or web. After a completed reply, **Continue in a temporary thread** opens a copy through that reply. Check the temporary indicator before entering private information. Your draft stays in the original. The new provider receives context on your first send, subject to its context limits. **Continue in this thread** instead keeps future messages in the ordinary history.
+
+Enable **Settings → Labs → Thread groups** to see both together. Each new continuation has separate OpenCode storage. Replies do not return to the source, and settling the temporary thread leaves the original intact.
+
+Both use the same files by default. In a Git workspace, choose a new worktree to start from the current commit without uncommitted changes. Neither option restricts file access. Keep sensitive output out of shared files.
+
+## Temporary threads
+
+With OpenCode 2 and an empty **Server URL**, a thread can be [temporary](./thread-sidebar.md#temporary-threads): settling it deletes it. Turn on **Start threads as temporary** in the provider's settings to make this the default for threads you start.
+
+Each temporary thread has its own OpenCode server and data folder, which T3 Code deletes with the thread. This has a few effects:
+
+- Sign-ins made inside OpenCode are not available there. Use an API key from your OpenCode config or the provider's environment.
+- The thread does not count toward the token usage T3 Code shows.
+- On Windows, commands the agent runs can also store their data in that folder and lose it with the thread.
+
+## Fewer T3 Code tools
+
+Turn on **Limit T3 Code tools** in the provider's settings when OpenCode agents should work alone. They keep T3 Code's pull request, CI and issue tools and the private secret prompt. They lose the rest, such as starting other agents, reading other threads and the shared browser, along with the instructions for them. Your own MCP servers and OpenCode's own tools are not affected.
+
+It has no effect with a **Server URL**, where agents never get T3 Code's tools.
+
+For a linked computer, update T3 Code there first. An older version saves the setting but ignores it. The setting shortens what agents see and is not a security boundary: block tools that must never run in OpenCode's own permissions too.
+
 ## Compaction, approvals, and catalog refresh
 
 - **Compaction**: Send `/compact` manually, or configure `compaction` (`auto`, `buffer`, `keep.tokens`) in `opencode.json` on OpenCode 2.

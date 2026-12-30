@@ -1,3 +1,4 @@
+import * as Cause from "effect/Cause";
 import { msg } from "gt-i18n";
 import { translatableMessage } from "../errors/translatable.ts";
 import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
@@ -194,6 +195,8 @@ interface StartThreadBootstrap {
     readonly createdAt: string;
     /** The group the new thread starts in. */
     readonly group?: ThreadGroup;
+    /** Absent leaves it to the provider's default. */
+    readonly temporary?: boolean;
   };
   /**
    * Avoids a round trip to fetch thread metadata when preparing a worktree for a loaded thread.
@@ -279,6 +282,10 @@ export interface RevertThreadCheckpointInput extends ThreadCommandInput {
 export type StopThreadSessionInput = ThreadCommandInput;
 
 export interface ForkThreadFromRunInput extends CommandMetadata {
+  readonly temporaryContinuation?: {
+    readonly modelSelection: ModelSelection;
+    readonly newWorktree?: boolean;
+  };
   readonly sourceThreadId: ThreadId;
   readonly targetThreadId: ThreadId;
   readonly runId: RunId;
@@ -714,6 +721,21 @@ export const setThreadAutoSettle = Effect.fn("EnvironmentCommands.setThreadAutoS
   });
 });
 
+export interface SetThreadTemporaryInput extends ThreadCommandInput {
+  /** False keeps a temporary thread, so settling it no longer deletes it. */
+  readonly enabled: boolean;
+}
+export const setThreadTemporary = Effect.fn("EnvironmentCommands.setThreadTemporary")(function* (
+  input: SetThreadTemporaryInput,
+) {
+  return yield* dispatch({
+    type: "thread.temporary.set",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    enabled: input.enabled,
+  });
+});
+
 export const reorderPinnedThread = Effect.fn("EnvironmentCommands.reorderPinnedThread")(function* (
   input: ReorderPinnedThreadInput,
 ) {
@@ -960,6 +982,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       interactionMode: input.interactionMode,
       workspaceStrategy,
       ...(bootstrap?.group === undefined ? {} : { group: bootstrap.group }),
+      ...(bootstrap?.temporary === undefined ? {} : { temporary: bootstrap.temporary }),
       initialMessage: {
         messageId: input.message.messageId,
         text: input.message.text,
@@ -1244,16 +1267,59 @@ export const stopThreadSession = Effect.fn("EnvironmentCommands.stopThreadSessio
 export const forkThreadFromRun = Effect.fn("EnvironmentCommands.forkThreadFromRun")(function* (
   input: ForkThreadFromRunInput,
 ) {
-  return yield* dispatch({
-    type: "thread.fork",
-    commandId: yield* allocateCommandId(input),
-    createdBy: "user",
-    creationSource: input.creationSource ?? "web",
-    sourceThreadId: input.sourceThreadId,
-    targetThreadId: input.targetThreadId,
-    sourcePoint: { type: "run", runId: input.runId },
-    ...(input.title === undefined ? {} : { title: input.title }),
-  });
+  const result = yield* resendAfterSocketLoss(
+    dispatch({
+      type: "thread.fork",
+      commandId: yield* allocateCommandId(input),
+      createdBy: "user",
+      creationSource: input.creationSource ?? "web",
+      sourceThreadId: input.sourceThreadId,
+      targetThreadId: input.targetThreadId,
+      sourcePoint: { type: "run", runId: input.runId },
+      ...(input.temporaryContinuation
+        ? { temporaryContinuation: input.temporaryContinuation }
+        : {}),
+      ...(input.title === undefined ? {} : { title: input.title }),
+    }),
+  );
+  if (input.temporaryContinuation?.newWorktree) {
+    // Provision only an accepted temporary fork. Use the normal empty-thread launcher so
+    // project command permissions, setup scripts and the first-send barrier all apply.
+    yield* Effect.gen(function* () {
+      const { thread } = yield* resendAfterSocketLoss(
+        getProjection(input.targetThreadId, { fields: [] }),
+      );
+      if (thread.temporary === true) {
+        yield* resendAfterSocketLoss(
+          request(ORCHESTRATION_V2_WS_METHODS.launchThread, {
+            commandId: yield* allocateCommandId({}),
+            creationSource: input.creationSource ?? "web",
+            threadId: thread.id,
+            reuseExistingThread: true,
+            projectId: thread.projectId,
+            title: thread.title,
+            modelSelection: thread.modelSelection,
+            runtimeMode: thread.runtimeMode,
+            interactionMode: thread.interactionMode,
+            workspaceStrategy: {
+              type: "worktree",
+              baseRef: thread.branch ?? "HEAD",
+              startFromOrigin: false,
+            },
+          }),
+        );
+      }
+    }).pipe(
+      Effect.onError((cause) =>
+        isLostTransportCause(cause) || Cause.hasInterruptsOnly(cause)
+          ? Effect.void
+          : deleteThread({ threadId: input.targetThreadId, onlyIfUnused: true }).pipe(
+              Effect.ignore,
+            ),
+      ),
+    );
+  }
+  return result;
 });
 
 /**

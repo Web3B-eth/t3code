@@ -29,6 +29,8 @@ import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import type { OrchestratorV2Error } from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import { forkInheritedRunOrdinals, ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as TemporaryThreadStorage from "./TemporaryThreadStorage.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
 import { formatThreadTitleContext } from "@t3tools/provider-core/server/threadTitleContext";
@@ -83,6 +85,8 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectStore.ProjectStoreV2;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const textGeneration = yield* TextGeneration.TextGeneration;
+  const temporaryStorage = yield* TemporaryThreadStorage.TemporaryThreadStorage;
+  const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const fileSystem = yield* FileSystem.FileSystem;
 
   const complete = (input: {
@@ -151,6 +155,21 @@ const make = Effect.gen(function* () {
     return title === undefined || context.message.length === 0
       ? undefined
       : { title, history: context.message };
+  });
+
+  const titleStorage = Effect.fn("ThreadTitleRegenerationService.titleStorage")(function* (
+    thread: OrchestrationV2AppThread,
+  ) {
+    if (thread.temporary === undefined) return undefined;
+    const { instanceId } = thread.modelSelection;
+    const { providerThreads } = yield* threads.getThreadRecords(thread.id, ["providerThreads"]);
+    // Only a provider the thread ran on is known to hold a copy, which stops the thread from
+    // becoming temporary again. A title must not leave one anywhere else.
+    if (!providerThreads.some(({ providerInstanceId }) => providerInstanceId === instanceId)) {
+      return yield* temporaryStorage.directoryFor(thread);
+    }
+    const adapter = yield* providerAdapters.get(instanceId);
+    return yield* TemporaryThreadStorage.directoryIn(temporaryStorage, adapter, thread);
   });
 
   const execute: ThreadTitleRegenerationService["Service"]["execute"] = Effect.fn(
@@ -222,6 +241,7 @@ const make = Effect.gen(function* () {
       const worktreeExists =
         worktreePath !== null &&
         (yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => false)));
+      const isolatedStorageDir = yield* titleStorage(projection.thread);
       const result = yield* textGeneration.generateThreadTitle({
         cwd: worktreeExists ? worktreePath : project.value.workspaceRoot,
         message: context.message,
@@ -230,7 +250,11 @@ const make = Effect.gen(function* () {
         ...(input.kind.type === "regenerate" ? { previousTitle: projection.thread.title } : {}),
         ...(inherited === undefined ? {} : { forkSource: inherited }),
         instructions: settings.threadTitleInstructions,
-        modelSelection: settings.textGenerationModelSelection,
+        modelSelection: TemporaryThreadStorage.textModelFor(
+          projection.thread,
+          settings.textGenerationModelSelection,
+        ),
+        isolatedStorageDir,
         projectId: projection.thread.projectId,
       });
       if (result.declined) {

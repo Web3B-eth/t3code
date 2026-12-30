@@ -33,6 +33,7 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import type { TemporaryThreadSupport } from "@t3tools/contracts/providerPolicy";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import type * as OpenCodeAdapter from "./adapter.ts";
 import { OpenCode2ProviderCapabilities, OpenCodeProviderCapabilities } from "./capabilities.ts";
@@ -70,6 +71,7 @@ import {
 } from "./versionProbe.ts";
 import * as OpenCodeServerOwner from "./OpenCodeServerOwner.ts";
 import * as OpenCode2Client from "./v2/OpenCode2ClientService.ts";
+import * as IsolatedServers from "./v2/IsolatedServers.ts";
 import * as OpenCode2Server from "./v2/OpenCode2Server.ts";
 import {
   defaultProviderContinuationIdentity,
@@ -178,6 +180,7 @@ function selectOpenCodeRuntimeAdapter(input: {
   readonly resolve: Effect.Effect<ProbedOpenCode, OpenCodeRuntime.OpenCodeRuntimeError>;
   readonly v1: ProviderAdapter.ProviderAdapter["Service"];
   readonly v2: ProviderAdapter.ProviderAdapter["Service"];
+  readonly temporaryThreads: TemporaryThreadSupport | undefined;
 }): ProviderAdapter.ProviderAdapter["Service"] {
   const pick = <PE>(probed: Effect.Effect<ProbedOpenCode | undefined, PE>) =>
     byOpenCodeRuntime(probed, { v1: Effect.succeed(input.v1), v2: Effect.succeed(input.v2) });
@@ -196,6 +199,12 @@ function selectOpenCodeRuntimeAdapter(input: {
       const capabilities = yield* adapter.getCapabilities();
       return {
         ...capabilities,
+        sessions: {
+          ...capabilities.sessions,
+          ...(probed?.generation === "v2" && input.temporaryThreads !== undefined
+            ? { temporaryThreads: input.temporaryThreads }
+            : {}),
+        },
         turns: {
           ...capabilities.turns,
           supportsNativeGoals:
@@ -208,6 +217,9 @@ function selectOpenCodeRuntimeAdapter(input: {
       Effect.flatMap(hot, (adapter) => adapter.planSelectionTransition(transition)),
     openSession: (session) =>
       Effect.flatMap(pick(input.resolve), (adapter) => adapter.openSession(session)),
+    ...(input.v2.retireIsolatedStorage && {
+      retireIsolatedStorage: input.v2.retireIsolatedStorage,
+    }),
   };
 }
 
@@ -392,10 +404,11 @@ export const OpenCodeDriver: ProviderDriver<
           config: effectiveConfig,
         }),
     });
-    const openCode2Server = yield* OpenCode2Server.make({
+    const openCode2Client = yield* OpenCode2Client.makeLazy.pipe(
+      Effect.provideService(HttpClient.HttpClient, httpClient),
+    );
+    const openCode2ServerInput = {
       binaryPath: effectiveConfig.binaryPath,
-      serverUrl: effectiveConfig.serverUrl,
-      serverPassword: effectiveConfig.serverPassword,
       directory: host.paths.cwd,
       environment: processEnv,
       // Read at spawn, including after idle expiry. A shared server keeps its
@@ -407,14 +420,18 @@ export const OpenCodeDriver: ProviderDriver<
         }
         return !(yield* host.settings.get).backgroundCompactionEnabled;
       }).pipe(Effect.orElseSucceed(() => true)),
+    };
+    const openCode2Server = yield* OpenCode2Server.make({
+      ...openCode2ServerInput,
+      serverUrl: effectiveConfig.serverUrl,
+      serverPassword: effectiveConfig.serverPassword,
     }).pipe(
       Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, openCodeRuntime),
-      Effect.provideService(
-        OpenCode2Client.OpenCode2Client,
-        yield* OpenCode2Client.makeLazy.pipe(
-          Effect.provideService(HttpClient.HttpClient, httpClient),
-        ),
-      ),
+      Effect.provideService(OpenCode2Client.OpenCode2Client, openCode2Client),
+    );
+    const isolatedServers = yield* IsolatedServers.make(openCode2ServerInput).pipe(
+      Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, openCodeRuntime),
+      Effect.provideService(OpenCode2Client.OpenCode2Client, openCode2Client),
     );
     const openCodeV2Adapter = yield* makeLazyProviderAdapter({
       instanceId,
@@ -423,15 +440,25 @@ export const OpenCodeDriver: ProviderDriver<
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
       loadModule: () => import("./v2/adapter.ts"),
       create: ({ make }) =>
-        make(instanceId).pipe(
+        make(instanceId, { limitT3Tools: effectiveConfig.limitT3Tools }).pipe(
           Effect.provideService(OpenCode2Server.OpenCode2Server, openCode2Server),
+          Effect.provideService(IsolatedServers.IsolatedServers, isolatedServers),
         ),
+      retireIsolatedStorage: isolatedServers.retire,
     });
+    // T3 can only give a folder of its own to a server it starts.
+    const temporaryThreads: TemporaryThreadSupport | undefined =
+      effectiveConfig.serverUrl.trim().length > 0
+        ? undefined
+        : effectiveConfig.temporaryByDefault
+          ? "default"
+          : "optional";
     const orchestrationAdapter = selectOpenCodeRuntimeAdapter({
       probe: runtimeProbe,
       resolve: resolveRuntime,
       v1: openCodeV1Adapter,
       v2: openCodeV2Adapter,
+      temporaryThreads,
     });
     const catalogWatch = yield* makeOpenCode2CatalogWatch(processEnv);
     // An external server may not have the host's cwd; without a location it uses its own default.
@@ -593,7 +620,10 @@ export const OpenCodeDriver: ProviderDriver<
         driver: DRIVER_KIND,
         load: Effect.promise(() => import("./v2/textGeneration.ts")).pipe(
           Effect.flatMap(({ make }) =>
-            make().pipe(Effect.provideService(OpenCode2Server.OpenCode2Server, openCode2Server)),
+            make().pipe(
+              Effect.provideService(OpenCode2Server.OpenCode2Server, openCode2Server),
+              Effect.provideService(IsolatedServers.IsolatedServers, isolatedServers),
+            ),
           ),
         ),
       }),
@@ -677,6 +707,11 @@ export const OpenCodeDriver: ProviderDriver<
     ).pipe(
       Effect.map(({ provider, usageLimits, installedVersion }) => ({
         ...provider,
+        ...(temporaryThreads !== undefined &&
+        provider.version !== null &&
+        compareSemverVersions(provider.version, "2.0.0") >= 0
+          ? { temporaryThreads }
+          : {}),
         usageLimits,
         ...(installedVersion === undefined ? {} : { installedVersion }),
       })),

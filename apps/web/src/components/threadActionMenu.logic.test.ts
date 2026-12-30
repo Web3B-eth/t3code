@@ -5,6 +5,7 @@ import type { ContextMenuItem } from "@t3tools/contracts/ipc";
 import {
   buildSidebarThreadMenuItems,
   buildThreadActionMenuItems,
+  threadTemporaryChoice,
   type ThreadActionMenuState,
 } from "./threadActionMenu.logic";
 
@@ -81,6 +82,43 @@ describe("buildThreadActionMenuItems", () => {
     expect(items.find((item) => item.id === "archive")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "continue-elsewhere")?.disabled).toBe(true);
+  });
+});
+
+describe("temporary threads", () => {
+  it("offers to keep one, and to make a kept one temporary again", () => {
+    const labels = (temporary: boolean | null, isSettled = false) =>
+      [
+        buildThreadActionMenuItems({ ...baseState, temporary, isSettled }),
+        buildSidebarThreadMenuItems({
+          ...baseState,
+          temporary,
+          isSettled,
+          canTriage: true,
+          grouped: false,
+          canShareWithGuest: false,
+          canContinueElsewhere: false,
+          canMoveWorkspace: false,
+          confirmsDelete: true,
+        }),
+      ].map((items) =>
+        items
+          .filter(({ id }) => id === "keep" || id === "make-temporary")
+          .map(({ label }) => label),
+      );
+    expect(labels(true)).toEqual([["Keep thread"], ["Keep thread"]]);
+    expect(labels(false)).toEqual([["Make temporary again"], ["Make temporary again"]]);
+    expect(labels(false, true)).toEqual([[], []]);
+    expect(labels(null)).toEqual([[], []]);
+  });
+
+  it("leaves the choice to the parent for side chats and subagents", () => {
+    const choice = (lineage: { sideChat?: boolean; relationshipToParent: string | null }) =>
+      threadTemporaryChoice({ temporary: true, lineage });
+    expect(choice({ relationshipToParent: null })).toBe(true);
+    expect(choice({ relationshipToParent: "fork" })).toBe(true);
+    expect(choice({ relationshipToParent: "fork", sideChat: true })).toBeNull();
+    expect(choice({ relationshipToParent: "subagent" })).toBeNull();
   });
 });
 

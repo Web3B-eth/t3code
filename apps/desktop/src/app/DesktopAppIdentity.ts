@@ -1,3 +1,4 @@
+import { forkRevision } from "@t3tools/shared/forkBuild";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -98,7 +99,10 @@ export const make = Effect.gen(function* () {
     yield* electronApp.setAboutPanelOptions({
       applicationName: environment.displayName,
       applicationVersion: environment.appVersion,
-      version: Option.getOrElse(commitHash, () => "unknown"),
+      version: forkRevision(
+        environment.appVersion,
+        Option.getOrElse(commitHash, () => "unknown"),
+      ),
     });
 
     if (environment.platform === "win32") {

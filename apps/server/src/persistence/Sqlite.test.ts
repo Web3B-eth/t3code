@@ -79,6 +79,42 @@ it.effect("upgrades an existing database on a read-write worker connection", () 
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
+it.effect("gives an up-to-date database search triggers that skip temporary threads", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sqlite-triggers-" });
+    const dbPath = path.join(dir, "state.sqlite");
+    const searchTriggers = Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql<{ readonly name: string; readonly sql: string }>`
+        SELECT name, sql FROM sqlite_schema
+        WHERE type = 'trigger' AND name LIKE 'orchestration_v2_message%search%' ORDER BY name
+      `;
+    });
+    const open = Effect.provide(
+      SqlitePersistence.layerFromPath(dbPath).pipe(Layer.provide(NodeServices.layer)),
+    );
+
+    const current = yield* Effect.gen(function* () {
+      const triggers = yield* searchTriggers;
+      const sql = yield* SqlClient.SqlClient;
+      // As the release before temporary threads left them.
+      for (const trigger of triggers) {
+        yield* sql.unsafe(`DROP TRIGGER ${trigger.name}`);
+        yield* sql.unsafe(
+          trigger.sql.replaceAll(/OR json_extract\(\w+\.payload_json, '\$\.temporary'\) IS 1/g, ""),
+        );
+      }
+      assert.isFalse((yield* searchTriggers).some((row) => row.sql.includes("$.temporary")));
+      return triggers;
+    }).pipe(open);
+    assert.isTrue(current.some((row) => row.sql.includes("$.temporary")));
+
+    assert.deepStrictEqual(yield* searchTriggers.pipe(open), current);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
 const ownT3Home = Effect.fn(function* () {
   const { serverRuntimeStatePath } = yield* ServerConfig.ServerConfig;
   // An empty home, so no boot service installed on this machine is read.

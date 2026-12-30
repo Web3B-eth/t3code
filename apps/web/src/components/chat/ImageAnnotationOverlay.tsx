@@ -91,7 +91,7 @@ interface ActiveStroke {
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 // The browser panel's Draw tool paints 4 CSS pixels wide in its theme's primary color.
-const STROKE_SCREEN_WIDTH = 4;
+export const STROKE_SCREEN_WIDTH = 4;
 const LABEL_SCREEN_SIZE = 20;
 const LABEL_FONT_FAMILY = "system-ui, sans-serif";
 const LABEL_FONT_WEIGHT = 600;
@@ -225,8 +225,8 @@ function ImageTextLabel({ label }: { readonly label: TextLabel }) {
 }
 
 /** Paints the marks over the original pixels; `null` when the browser cannot draw or encode it. */
-async function flattenAnnotatedImage(
-  target: ImageAnnotationTarget,
+export async function flattenAnnotatedImage(
+  target: Omit<ImageAnnotationTarget, "save">,
   marks: ReadonlyArray<Mark>,
   viewSize: { width: number; height: number },
 ): Promise<File | null> {

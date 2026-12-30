@@ -1166,6 +1166,24 @@ describe("composerDraftStore project draft thread mapping", () => {
     expect(hydrated.logicalProjectDraftThreadKeyByLogicalProjectKey[logicalKey]).toBe(draftId);
   });
 
+  it("keeps a draft's temporary choice through a move and a reload", () => {
+    const store = useComposerDraftStore.getState();
+    store.setProjectDraftThreadId(projectRef, draftId, { threadId });
+    const read = () => useComposerDraftStore.getState().draftThreadsByThreadKey[draftId];
+    expect(read()?.temporary).toBeUndefined();
+    store.setDraftThreadContext(draftId, { temporary: true });
+    store.setDraftThreadContext(draftId, { projectRef: remoteProjectRef });
+    expect(read()?.temporary).toBe(true);
+    store.setDraftThreadContext(draftId, { temporary: false });
+    const hydrated = useComposerDraftStore.persist.getOptions().merge!(
+      JSON.parse(
+        JSON.stringify(partializeComposerDraftStoreState(useComposerDraftStore.getState())),
+      ),
+      useComposerDraftStore.getInitialState(),
+    );
+    expect(hydrated.draftThreadsByThreadKey[draftId]?.temporary).toBe(false);
+  });
+
   it("rotates a failed bootstrap thread id without losing its draft", () => {
     const store = useComposerDraftStore.getState();
     const retryThreadId = ThreadId.make("thread-retry");

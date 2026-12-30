@@ -24,30 +24,58 @@ const UpdateChannelSettings = fromLenientJson(
 );
 const NativeVersion = Schema.String.check(Schema.isPattern(/^\d+\.\d+\.\d+$/));
 
+const launcher = /\/\.local\/bin\/claude(?:\.exe)?$/i;
+const defaultInstall = /\/\.local\/share\/claude\//i;
+const versionedInstall = /\/claude\/versions\//i;
+
+function installPrefix(commandPath: string, suffix: RegExp) {
+  const normalized = commandPath.replaceAll("\\", "/");
+  if (!/^(?:[a-z]:)?\//i.test(normalized)) return undefined;
+  const match = suffix.exec(normalized);
+  if (!match) return undefined;
+  // Slice the original spelling and keep the separator for / and drive roots.
+  const prefix = commandPath.slice(0, match.index);
+  return !prefix || /^[a-z]:$/i.test(prefix) ? commandPath.slice(0, match.index + 1) : prefix;
+}
+
 const update = makePackageManagedProviderMaintenanceResolver({
   provider: ProviderDriverKind.make("claudeAgent"),
   npmPackageName: "@anthropic-ai/claude-code",
   mise: { tool: "claude" },
   nativeUpdate: {
     args: ["update"],
+    env: ({ resolvedCommandPath, realCommandPath, platform }) => {
+      // Accounts can share a launcher. Claude relinks it under HOME and stores versions under XDG_DATA_HOME.
+      const home =
+        installPrefix(resolvedCommandPath, launcher) ??
+        installPrefix(resolvedCommandPath, defaultInstall) ??
+        installPrefix(realCommandPath, defaultInstall);
+      if (!home) return {};
+      const data =
+        installPrefix(realCommandPath, versionedInstall) ??
+        installPrefix(resolvedCommandPath, versionedInstall);
+      return platform === "win32" ? { USERPROFILE: home } : { HOME: home, XDG_DATA_HOME: data };
+    },
     // On Unix the native launcher links into ${XDG_DATA_HOME:-~/.local/share}/claude/versions; a
     // plain file at ~/.local/bin/claude is a wrapper whose owner `claude update` cannot see.
     isCommandPath: (commandPath) => {
       const normalized = normalizeCommandPath(commandPath);
       return (
         normalized.endsWith("/.local/bin/claude.exe") ||
-        normalized.includes("/.local/share/claude/") ||
-        normalized.includes("/claude/versions/")
+        defaultInstall.test(normalized) ||
+        versionedInstall.test(normalized)
       );
     },
     requiresCommandPath: true,
   },
 });
 
-const readUpdateChannel = Effect.fn("ClaudeMaintenance.readUpdateChannel")(function* () {
+const readUpdateChannel = Effect.fn("ClaudeMaintenance.readUpdateChannel")(function* (
+  updateEnv: NodeJS.ProcessEnv | undefined,
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const environment = yield* HostProcess.Environment;
+  const environment = { ...(yield* HostProcess.Environment), ...updateEnv };
   const platform = yield* HostProcess.Platform;
   const managedDirectory =
     platform === "darwin"
@@ -57,8 +85,10 @@ const readUpdateChannel = Effect.fn("ClaudeMaintenance.readUpdateChannel")(funct
         : "/etc/claude-code";
   const dropInDirectory = path.join(managedDirectory, "managed-settings.d");
   const dropIns = yield* fs.readDirectory(dropInDirectory).pipe(Effect.orElseSucceed(() => []));
-  // The updater inherits the server's config directory, not the instance's homePath.
-  const configDirectory = yield* resolveClaudeHomePath({ homePath: "" }, environment);
+  const home = platform === "win32" ? environment.USERPROFILE : environment.HOME;
+  const configDirectory = yield* resolveClaudeHomePath({ homePath: "" }, environment).pipe(
+    Effect.provideService(HostProcess.HomeDirectory, home || (yield* HostProcess.HomeDirectory)),
+  );
   const settingsPaths = [
     path.join(configDirectory, "settings.json"),
     path.join(managedDirectory, "managed-settings.json"),
@@ -81,7 +111,7 @@ const resolveClaudeMaintenance = Effect.fn("ClaudeMaintenance.resolve")(function
   capabilities: ProviderMaintenanceCapabilities,
 ) {
   if (capabilities.update?.lockKey !== "claudeAgent-native") return capabilities;
-  const channel = yield* readUpdateChannel();
+  const channel = yield* readUpdateChannel(capabilities.update.env);
   const client = yield* HttpClient.HttpClient;
   const url = `${NATIVE_RELEASES}/${channel}`;
   return {

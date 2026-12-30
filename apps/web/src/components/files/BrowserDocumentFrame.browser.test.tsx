@@ -5,7 +5,7 @@ import {
   injectHtmlRenderBootstrap,
   readFilePreviewScroll,
 } from "@t3tools/shared/htmlRender";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -15,6 +15,7 @@ import "~/index.css";
 import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { render } from "../../../test/render";
 
+import { type HtmlCommentTarget, useHtmlRenderComment } from "../chat/HtmlRenderComment";
 import { HtmlRenderDialog } from "../chat/HtmlRenderDialog";
 import { BrowserDocumentFrame, HtmlRenderDocument } from "./BrowserDocumentFrame";
 import { PreviewPositionKey } from "./previewPosition";
@@ -158,6 +159,120 @@ describe("HtmlRenderDocument", () => {
 
     await userEvent.keyboard("{Escape}");
     await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  });
+
+  it("keeps a sketch note through reflow and a refused insertion, with the new unzoomed area", async () => {
+    const src = URL.createObjectURL(
+      new Blob(['<button onclick="this.textContent = 1 + Number(this.textContent)">0</button>'], {
+        type: "text/html",
+      }),
+    );
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    const source = {
+      environmentId: EnvironmentId.make("environment"),
+      threadId: ThreadId.make("thread"),
+      messageId: MessageId.make("sketch-item"),
+    };
+    const add = vi.fn(() => true).mockReturnValueOnce(false);
+    const onClose = vi.fn();
+    await using _screen = await render(
+      <HtmlRenderDialog
+        src={src}
+        htmlRender={{ attachmentId: "sample-html", title: "Sample", height: 230 }}
+        commentTarget={{ threadKey: "thread", appearance: "light", source, add }}
+        onClose={onClose}
+      />,
+    );
+
+    const dialog = page.getByRole("dialog");
+    const frame = page.frameLocator(dialog.getByTitle("Sample"));
+    await frame.getByRole("button", { name: "0" }).click();
+    const comment = page.getByRole("button", { name: "Comment", exact: true });
+    const surface = page.getByRole("group", { name: /Click to pin/ });
+    const note = page.getByRole("textbox", { name: "Add a comment" });
+    const submit = page.getByRole("button", { name: "Add to chat" });
+    await comment.click();
+    await surface.click({ position: { x: 60, y: 60 } });
+    await note.fill("Keep this value");
+    await page.getByRole("button", { name: "Zoom in" }).click();
+    await expect.element(note).not.toBeInTheDocument();
+    await surface.dropTo(surface, {
+      sourcePosition: { x: 200, y: 150 },
+      targetPosition: { x: 50, y: 75 },
+    });
+    await expect.element(note).toHaveValue("Keep this value");
+    await submit.click();
+    await expect.element(note).toHaveValue("Keep this value");
+    await submit.click();
+    expect(add).toHaveBeenLastCalledWith(
+      "thread",
+      expect.objectContaining({
+        ...source,
+        text: expect.stringMatching(
+          /^Sketch “Sample” · attachment sample-html · light · frame \d+×230 CSS px · rectangle x=40 y=60 w=120 h=60 from top left$/,
+        ),
+        comment: "Keep this value",
+      }),
+      false,
+    );
+    await page.getByRole("button", { name: "Reset zoom" }).click();
+    await frame.getByRole("button", { name: "1" }).click();
+    await comment.click();
+    await surface.click();
+    await note.fill("Discard");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(note).not.toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(add).toHaveBeenCalledTimes(2);
+  });
+
+  it("ends Comment mode when the reader clicks elsewhere in a thread pop-out", async () => {
+    const popoutWindow = window.open("about:blank", "", "popup,width=480,height=320");
+    if (popoutWindow === null) throw new Error("expected pop-out window to open");
+    using _popout = { [Symbol.dispose]: () => popoutWindow.close() };
+    const commentTarget: HtmlCommentTarget = {
+      threadKey: "thread",
+      appearance: "light",
+      source: {
+        environmentId: EnvironmentId.make("environment-sketch"),
+        threadId: ThreadId.make("thread-sketch"),
+        messageId: MessageId.make("item-sketch"),
+      },
+      add: () => true,
+    };
+    const htmlRender = { attachmentId: "sketch", title: "Sketch", height: 200 };
+    function InlineSketch() {
+      const comment = useHtmlRenderComment({ htmlRender, commentTarget }, 400, 200);
+      return (
+        <>
+          <div ref={comment.watchInline}>
+            {comment.button}
+            {comment.overlay}
+          </div>
+          <input aria-label="Composer" />
+        </>
+      );
+    }
+    await using _screen = await render(
+      createPortal(
+        <OwnerWindowContext value={popoutWindow}>
+          <InlineSketch />
+        </OwnerWindowContext>,
+        popoutWindow.document.body,
+      ),
+      { router: false },
+    );
+    const { document: popout } = popoutWindow;
+    const PopoutPointerEvent = (popoutWindow as typeof window).PointerEvent;
+    const area = () => popout.querySelector('[role="group"]');
+
+    popout.querySelector<HTMLButtonElement>('button[aria-label="Comment"]')?.click();
+    await vi.waitFor(() => expect(area()).not.toBeNull());
+
+    popout
+      .querySelector("input")
+      ?.dispatchEvent(new PopoutPointerEvent("pointerdown", { bubbles: true }));
+    await vi.waitFor(() => expect(area()).toBeNull());
   });
 
   it("reports the rounded-up height at each frame width and ignores other windows", async () => {

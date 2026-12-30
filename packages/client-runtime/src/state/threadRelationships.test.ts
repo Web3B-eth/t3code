@@ -75,6 +75,22 @@ describe("thread relationships", () => {
     },
   );
 
+  it("keeps a continuation separate from its planner even after Keep thread", () => {
+    const id = ThreadId.make("continuation");
+    const parent = ThreadId.make("planner");
+    for (const temporary of [true, false]) {
+      expect(
+        resolveMergeBackTargetThreadId({
+          thread: {
+            id,
+            temporary,
+            lineage: { rootThreadId: id, parentThreadId: parent, relationshipToParent: "fork" },
+          },
+        } as never),
+      ).toBeNull();
+    }
+  });
+
   it("combines subagent and transfer edges with archived shell state", () => {
     const parent = ThreadId.make("thread-parent");
     const child = ThreadId.make("thread-child");

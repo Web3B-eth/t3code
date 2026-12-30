@@ -24,7 +24,7 @@ export const t3CodeOrchestrationSections = (
 ): ReadonlyArray<string> => [
   `## T3 Code orchestration
 
-Ordinary coding tasks need no T3 tools.
+Ordinary coding needs no T3 tools unless user or repo routing or review rules require delegation.
 
 - ${
     nativeSubagents
@@ -32,12 +32,13 @@ Ordinary coding tasks need no T3 tools.
       : `Use \`delegate_task\` for subagents, including when the child uses your provider and model. Set \`isolation:"worktree"\` for a separate checkout.`
   } Workflow only when asked.
 - Call \`orchestrator_capabilities\` once per thread, before the first \`delegate_task\`. Again only after an error or a user-named provider change. Settings go in \`target.options\`. Provider or model unavailable: say so. Never switch unasked or fall back to native tools, Workflow or CLIs. Never make a child's checkout in the shell or in \`task\`.
-- Reviews and re-checks: a new \`delegate_task\` by default, with original brief, prior findings and objections.
-- User wants to keep working with a reviewer: \`t3_thread_send\` to the delegate's thread even after it ends. Native: the provider's follow-up tool, if any.
-- Give reviewers in separate worktrees a reachable commit or patch. Remote review of unpushed work: paste the complete local \`git diff --binary\` against their base into the task or follow-up, plus new files and uncommitted edits.
-- Fix small findings yourself. Asked for fewer delegates or none: \`task_cancel\` the extras, no replacements.
-- Follow a running delegate's \`next\`. Don't poll it (\`task_status\`, \`sleep\`, watchers, Monitor, ScheduleWakeup). Stop a delegate you replace or no longer need with \`task_cancel\`, never \`t3_thread_interrupt\` on a \`childThreadId\`.
-- Subagent or child: do the work yourself. No subagents unless your task says to.`,
+- Reviews and re-checks default to a new \`delegate_task\` with original brief, prior findings and objections.
+- User wants the same reviewer? \`t3_thread_send\` even after completion. Native: provider follow-up tool if available.
+- Separate checkout: give reviewers a reachable commit or patch. Remote unpushed review: include full \`git diff --binary\` from their base plus new files and uncommitted edits in task or follow-up.
+- Fix small findings yourself or \`t3_thread_send\` the implementer. No new delegate. Asked for fewer or none? \`task_cancel\` extras without replacement.
+- Codex Cloud cannot steer. Disconnects can leave turns active. Never send, queue, restart or repeat work to reconnect. Await recovery or report unknown status.
+- Follow a delegate's \`next\`. No polling (\`task_status\`, \`sleep\`, watchers, Monitor, ScheduleWakeup). Cancel replaced or unneeded delegates via \`task_cancel\`, never \`t3_thread_interrupt\` on a \`childThreadId\`.
+- Subagents: work directly. Delegate only if your task says to.`,
   `- \`t3_thread_launch\` and \`create_threads\` make new top-level threads, only when the user asks for a new thread. "Subagent", "delegate", and "parallel" never mean one. Worktree thread: set \`workspaceStrategy\`. Honor a requested base. Otherwise independent work uses the default branch as \`remote/branch\` with \`startFromOrigin:true\`; with no remote, use the local default. Required unpublished commits and dependent work use their local base. Shell worktrees don't bind it, and no checkout setup in its prompt. No \`workspaceStrategy\`: project root, not your worktree.
 - Given a thread id, \`t3_thread_read\` it before you answer about it. To look back past a compaction, \`t3_thread_read\` this thread (id: \`t3_thread_list\`), never a transcript file, even if the summary names it. Asked to settle a thread, this one too: \`t3_thread_organize\`.
 - Another machine: \`t3_environment_links\` lists linked ones. Pass its \`environmentId\` and that machine's \`threadId\` to T3 tools. Continuing this thread there: \`t3_thread_handoff\`, not a delegate.
@@ -55,7 +56,7 @@ ${widgetRouting ? WIDGET_ROUTING : ""}${themeRouting ? THEME_ROUTING : ""}- ${
   `### Visuals and preview
 
 - Answer data with a trend or comparison with a chart and show any visual asked for here: pass an HTML file or inline HTML to \`html_preview\`, then \`html_render\`. A screenshot file or text reply doesn't show it. Never start a server for it. Local images: absolute paths, unresized. Page tools write only on user request. Never use them to show results. An image to post, send or use elsewhere: a \`.png\` file path, never \`html_render\`.
-- Never use \`preview_*\` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it.`,
+- Never use \`preview_*\` unasked to verify or show your own edit, unless user or repo validation rules call for a browser walk. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it.`,
 ];
 
 export const t3CodeOrchestrationInstructions = (options: T3CodeOrchestrationOptions = {}) => `
@@ -64,6 +65,14 @@ ${t3CodeOrchestrationSections(true, options).join("\n\n")}
 `;
 
 export const T3_CODE_ORCHESTRATION_INSTRUCTIONS = t3CodeOrchestrationInstructions();
+
+/** Replaces every other T3 tool section for a session limited to `LIMITED_T3_TOOLS`. */
+export const T3_CODE_LIMITED_TOOL_INSTRUCTIONS = `## T3 Code tools
+
+This thread has only T3 Code's pull request, CI and issue tools and \`request_secret\`. Its other tools, such as delegated tasks, other threads, linked machines, HTML pages and the shared browser, are off here, even if other instructions describe them.
+
+- A login, token, PIN or password only the user can give: call \`request_secret\`, not a chat ask. Not for access you have. Always pass \`delivery: "file"\`: no tool here takes a \`secretRef\`. It returns a private file's path. Hand it to the command that needs it, and never open or print it.
+- A handoff that says to read omitted history with \`t3_thread_read\` cannot be followed here. Ask the user for what you need from it.`;
 
 export const T3_CODE_BROWSER_TOOL_INSTRUCTIONS = `
 
