@@ -24,6 +24,8 @@ import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import type { OrchestratorV2Error } from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import { forkInheritedRunOrdinals, ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as TemporaryThreadStorage from "./TemporaryThreadStorage.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
 import { formatThreadTitleContext } from "@t3tools/provider-core/server/threadTitleContext";
@@ -102,6 +104,8 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectStore.ProjectStoreV2;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const textGeneration = yield* TextGeneration.TextGeneration;
+  const temporaryStorage = yield* TemporaryThreadStorage.TemporaryThreadStorage;
+  const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const fileSystem = yield* FileSystem.FileSystem;
 
   const complete = (input: {
@@ -176,7 +180,7 @@ const make = Effect.gen(function* () {
     function* (message: OrchestrationV2ConversationMessage) {
       const ids = referencedThreadIdCandidates(message);
       if (ids.length === 0) return [];
-      const titles = yield* threads.getThreadTitles(ids);
+      const titles = yield* threads.getThreadTitles(ids, { excludeTemporary: true });
       return ids.flatMap((id) => titles[id] ?? []).slice(0, MAX_REFERENCED_THREADS);
     },
   );
@@ -252,6 +256,14 @@ const make = Effect.gen(function* () {
       const worktreeExists =
         worktreePath !== null &&
         (yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => false)));
+      const isolatedStorageDir =
+        projection.thread.temporary === undefined
+          ? undefined
+          : yield* TemporaryThreadStorage.directoryIn(
+              temporaryStorage,
+              yield* providerAdapters.get(projection.thread.modelSelection.instanceId),
+              projection.thread,
+            );
       const result = yield* textGeneration.generateThreadTitle({
         cwd: worktreeExists ? worktreePath : project.value.workspaceRoot,
         message: context.message,
@@ -261,7 +273,11 @@ const make = Effect.gen(function* () {
         ...(inherited === undefined ? {} : { forkSource: inherited }),
         ...(referencedTitles.length === 0 ? {} : { referencedThreadTitles: referencedTitles }),
         instructions: settings.threadTitleInstructions,
-        modelSelection: settings.textGenerationModelSelection,
+        modelSelection: TemporaryThreadStorage.textModelFor(
+          projection.thread,
+          settings.textGenerationModelSelection,
+        ),
+        isolatedStorageDir,
         projectId: projection.thread.projectId,
       });
       if (result.declined) {

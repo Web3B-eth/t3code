@@ -177,6 +177,7 @@ import type { ProviderInstanceEntry } from "../../providerInstances";
 import type { SessionPhase } from "../../types";
 import type { DraftSessionState } from "../../composerDraftStore";
 import { draftSendGroup } from "../../lib/draftThreadGroup";
+import { draftSendTemporary } from "./draftTemporary";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import type { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
 import type { useDraftEnvironmentRouting } from "./useDraftEnvironmentRouting";
@@ -448,6 +449,7 @@ export function useComposerSend(input: ComposerSendInput) {
     runtimeMode,
     startFromOrigin,
     worktreeRepositories,
+    providerInstanceEntries,
     resetLocalDispatch,
     setThreadError,
   });
@@ -1691,6 +1693,12 @@ export function useComposerSend(input: ComposerSendInput) {
     let turnStartSucceeded = false;
     if (failure === null && turnAttachmentsResult._tag === "Success") {
       const sendGroup = draftSendGroup(draftThread?.group, environmentId);
+      const temporary = draftSendTemporary(
+        providerInstanceEntries.find(
+          (entry) => entry.instanceId === threadCreateModelSelection.instanceId,
+        )?.snapshot.temporaryThreads,
+        draftThread?.temporary,
+      );
       const bootstrap =
         isLocalDraftThread || prepareWorktree
           ? {
@@ -1706,6 +1714,7 @@ export function useComposerSend(input: ComposerSendInput) {
                       worktreePath: activeThread.worktreePath,
                       createdAt: activeThread.createdAt,
                       ...(sendGroup ? { group: sendGroup } : {}),
+                      ...(temporary === undefined ? {} : { temporary }),
                     },
                   }
                 : {

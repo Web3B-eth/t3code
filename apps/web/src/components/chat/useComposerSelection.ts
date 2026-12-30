@@ -34,6 +34,7 @@ import {
   makeModelDisabledReason,
 } from "../ChatView.logic";
 interface ComposerSelectionInput {
+  readonly offerTemporaryContinuation?: (selection: ModelSelection, stay: () => void) => void;
   readonly environmentId: EnvironmentId;
   readonly composerDraftTarget: ComposerThreadTarget;
   readonly draftThread: DraftSessionState | null;
@@ -242,13 +243,27 @@ export function useComposerSelection(input: ComposerSelectionInput) {
       if (options?.focusComposer !== false) scheduleComposerFocus();
       return;
     }
-    setComposerDraftModelSelection(composerDraftTarget, nextModelSelection, {
-      explicit: true,
-      replaceOptions: true,
-    });
-    setStickyComposerModelSelection(nextModelSelection);
-    if (!isLocalDraftThread) applyThreadModelPick(composerDraftTarget);
-    if (options?.focusComposer !== false) scheduleComposerFocus();
+    const stay = () => {
+      setComposerDraftModelSelection(composerDraftTarget, nextModelSelection, {
+        explicit: true,
+        replaceOptions: true,
+      });
+      setStickyComposerModelSelection(nextModelSelection);
+      if (!isLocalDraftThread) applyThreadModelPick(composerDraftTarget);
+      if (options?.focusComposer !== false) scheduleComposerFocus();
+    };
+    if (
+      !isLocalDraftThread &&
+      activeThread.temporary == null &&
+      entry?.temporaryThreads === "default" &&
+      shownInstanceId !== instanceId &&
+      threadHasStarted(activeThread) &&
+      input.offerTemporaryContinuation
+    ) {
+      input.offerTemporaryContinuation(nextModelSelection, stay);
+      return;
+    }
+    stay();
   };
   const onProviderModelSelectStable = useStableCallback(onProviderModelSelect);
   const onEnvModeChange = (mode: DraftThreadEnvMode) => {

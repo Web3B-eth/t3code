@@ -12,7 +12,6 @@ import {
   PullRequestDiffResult,
   PullRequestChangeBreakdown,
   PullRequestFilesViewedResult,
-  PullRequestLinkedThreadsResult,
   PullRequestOperationError,
   PullRequestSummary,
   type PullRequestActor,
@@ -1946,15 +1945,14 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     refreshes,
     refreshesForRef,
     linkedThreads: createEnvironmentRpcQueryAtomFamily(runtime, {
+      // Not persisted: it holds thread titles, and a temporary thread's must not outlive it.
       label: "environment-data:pull-requests:linked-threads",
-      persistence: persistQuery(PullRequestLinkedThreadsResult),
       tag: WS_METHODS.pullRequestsLinkedThreads,
       staleTimeMs: 0,
       refreshTrigger: ({ environmentId, input }) =>
         linkedThreadsRefreshes(refRefreshKey(environmentId, input)),
     }),
-    // For callers that open a thread from the answer: a persisted one reads as final before
-    // the connection is known, and a kept one can predate the thread.
+    // For callers that open a thread from the answer: a kept one can predate the thread.
     linkedThreadsUncached: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:pull-requests:linked-threads-uncached",
       tag: WS_METHODS.pullRequestsLinkedThreads,

@@ -32,13 +32,14 @@ const excludedThreadSql = (alias: string) => `
       json_extract(${alias}.payload_json, '$.lineage.relationshipToParent') IS 'subagent'
       OR json_extract(${alias}.payload_json, '$.lineage.sideChat') IS 1
       OR json_extract(${alias}.payload_json, '$.lineage.workflowStep') IS 1
+      OR json_extract(${alias}.payload_json, '$.temporary') IS 1
       OR json_type(${alias}.payload_json, '$.delegatedFrom') IS 'object'
       OR json_extract(${alias}.payload_json, '$.handoff.state') IS 'departed'
     )
   )
 `;
 
-/** Threads eligible for thread search (not archived, deleted, delegated, subagent, side chat, workflow step, or departed). */
+/** Threads eligible for thread search (not archived, deleted, delegated, subagent, side chat, workflow step, temporary, or departed). */
 export const searchableThreadCondition = (sql: SqlClient.SqlClient, alias = "threads") =>
   sql.literal(`(
   ${alias}.deleted_at IS NULL
@@ -48,7 +49,7 @@ export const searchableThreadCondition = (sql: SqlClient.SqlClient, alias = "thr
   AND NOT (
     json_valid(${alias}.payload_json) IS 1
     AND (
-      json_extract(${alias}.payload_json, '$.lineage.workflowStep') IS 1
+      instr(json_extract(${alias}.payload_json, '$.lineage.workflowStep', '$.temporary'), 'true') > 0
       OR json_type(${alias}.payload_json, '$.delegatedFrom') IS 'object'
       OR json_extract(${alias}.payload_json, '$.handoff.state') IS 'departed'
     )
@@ -57,7 +58,8 @@ export const searchableThreadCondition = (sql: SqlClient.SqlClient, alias = "thr
 
 /**
  * Exclude attachment placeholders, generated notices, and non-searchable threads
- * (subagents, remote delegates, side chats, workflow steps, departed moves, archived, deleted).
+ * (subagents, remote delegates, side chats, workflow steps, temporary threads, departed moves,
+ * archived, deleted).
  * Migration triggers, backfill, rebuild and scans share this predicate; `row` may be `new`.
  */
 export const indexedMessageCondition = (sql: SqlClient.SqlClient, row = "messages") =>
@@ -567,6 +569,25 @@ export const recreateMessageSearchTriggers = Effect.fn("MessageSearchIndex.recre
     }
   },
 );
+
+/**
+ * Makes triggers from a build without temporary threads skip them. The fork runs this at every start
+ * instead of as a migration, because upstream would use the same number for a change of its own.
+ */
+export const keepTemporaryThreadsOutOfSearch = Effect.fn(
+  "MessageSearchIndex.keepTemporaryThreadsOut",
+)(function* (sql: SqlClient.SqlClient) {
+  const outdated = yield* sql`
+    SELECT 1 FROM sqlite_schema
+    WHERE type = 'trigger'
+      AND name IN (
+        'orchestration_v2_message_search_thread_exclude',
+        'orchestration_v2_message_cjk_search_thread_exclude'
+      )
+      AND instr(sql, '$.temporary') = 0
+  `;
+  if (outdated.length > 0) yield* sql.withTransaction(recreateMessageSearchTriggers(sql));
+});
 
 /**
  * Refills the search indexes from the messages table. They are keyed by

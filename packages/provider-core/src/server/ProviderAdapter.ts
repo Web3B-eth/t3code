@@ -668,6 +668,11 @@ export interface ProviderAdapterOpenSessionInput {
    */
   readonly requireExistingSession?: boolean;
   readonly initialProviderItemIdentityVersion?: 2;
+  /**
+   * Keep everything the runtime stores for this session under this folder, and nowhere else. Only
+   * passed to an adapter whose capabilities list `sessions.temporaryThreads`.
+   */
+  readonly isolatedStorageDir?: string;
 }
 
 export interface ProviderAdapterEnsureThreadInput {
@@ -1247,5 +1252,7 @@ export class ProviderAdapter extends Context.Service<
     readonly openSession: (
       input: ProviderAdapterOpenSessionInput,
     ) => Effect.Effect<ProviderAdapterSessionRuntime, ProviderAdapterError, Scope.Scope>;
+    /** Stops whatever still writes to an `isolatedStorageDir` and uses it for nothing again. */
+    readonly retireIsolatedStorage?: (directory: string) => Effect.Effect<void>;
   }
 >()("@t3tools/provider-core/server/ProviderAdapter") {}

@@ -2310,6 +2310,45 @@ describe("EnvironmentThreads", () => {
     }),
   );
 
+  it.effect("never saves a temporary thread on this device", () =>
+    Effect.gen(function* () {
+      const temporary = {
+        ...BASE_PROJECTION,
+        thread: { ...BASE_PROJECTION.thread, temporary: true },
+      };
+      const harness = yield* makeHarness({
+        socketSnapshots: true,
+        httpSnapshot: {
+          _tag: "present",
+          snapshot: { snapshotSequence: 11, projection: temporary },
+          history: { historyCursor: null, hasMoreHistory: false },
+        },
+      });
+      yield* Queue.offer(harness.inputs, snapshot(temporary, 11));
+      yield* awaitThreadState(harness.observed, (value) => value.status === "live");
+      yield* harness.saveLatestThreadPage(() => true);
+      const renamed = titleUpdated("Still temporary", 12);
+      yield* Queue.offer(
+        harness.inputs,
+        renamed.kind === "event" && renamed.event.type === "thread.metadata-updated"
+          ? {
+              ...renamed,
+              event: { ...renamed.event, payload: { ...renamed.event.payload, temporary: true } },
+            }
+          : renamed,
+      );
+      yield* awaitThreadState(
+        harness.observed,
+        (value) => Option.isSome(value.data) && value.data.value.thread.title === "Still temporary",
+      );
+      yield* TestClock.adjust("3 minutes");
+      expect(yield* Ref.get(harness.savedThreads)).toEqual([]);
+      expect(yield* Ref.get(harness.backgroundSaves)).toEqual([]);
+      // A copy from a time when the thread was kept goes too.
+      expect(yield* Ref.get(harness.removedThreads)).toContain(THREAD_ID);
+    }),
+  );
+
   it.effect("falls back to the socket when the HTTP snapshot is only unavailable", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({

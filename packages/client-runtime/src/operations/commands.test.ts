@@ -67,6 +67,7 @@ import { isAtomCommandOutcomeUnknown } from "../state/runtime.ts";
 import {
   confirmSideChatTurn,
   forkSideChat,
+  forkThreadFromRun,
   interruptThreadTurn,
   promoteQueuedRun,
   revertThreadCheckpoint,
@@ -98,6 +99,7 @@ const CONNECTED_STATE: SupervisorConnectionState = {
 const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(function* (input: {
   readonly commands: OrchestrationV2Command[];
   readonly projects: ProjectMutation[];
+  readonly refuseLaunch?: boolean;
   readonly launches?: OrchestrationV2ThreadLaunchInput[];
   readonly projection?: OrchestrationV2ThreadProjection;
   readonly projectionRequests?: ThreadId[];
@@ -119,14 +121,16 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
         return input.projection ?? v2Projection;
       }),
     [ORCHESTRATION_V2_WS_METHODS.launchThread]: (launchInput: OrchestrationV2ThreadLaunchInput) =>
-      Effect.sync(() => {
-        input.launches?.push(launchInput);
-        return {
-          threadId: launchInput.threadId ?? v2ThreadId,
-          projection: input.projection ?? v2Projection,
-          resumed: false,
-        };
-      }),
+      input.refuseLaunch
+        ? Effect.fail(new Refused())
+        : Effect.sync(() => {
+            input.launches?.push(launchInput);
+            return {
+              threadId: launchInput.threadId ?? v2ThreadId,
+              projection: input.projection ?? v2Projection,
+              resumed: false,
+            };
+          }),
     [WS_METHODS.projectsMutate]: (mutation: ProjectMutation) =>
       Effect.sync(() => {
         input.projects.push(mutation);
@@ -175,6 +179,53 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
 });
 
 describe("V2 environment commands", () => {
+  it.effect("launches only confirmed temporary copies and discards an unused copy on refusal", () =>
+    Effect.gen(function* () {
+      for (const mode of ["checkout", "worktree", "old-server", "refused"]) {
+        const commands: OrchestrationV2Command[] = [];
+        const launches: OrchestrationV2ThreadLaunchInput[] = [];
+        const thread = {
+          ...v2Projection.thread,
+          branch: mode === "worktree" ? "topic" : null,
+          ...(mode === "old-server" ? {} : { temporary: true }),
+        };
+        const supervisor = yield* makeSupervisor({
+          commands,
+          projects: [],
+          launches,
+          projection: { ...v2Projection, thread },
+          refuseLaunch: mode === "refused",
+        });
+        const exit = yield* forkThreadFromRun({
+          sourceThreadId: ThreadId.make("source"),
+          targetThreadId: thread.id,
+          runId: RunId.make("plan"),
+          temporaryContinuation: { modelSelection: thread.modelSelection, newWorktree: true },
+        }).pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          Effect.exit,
+        );
+        expect(exit._tag).toBe(mode === "refused" ? "Failure" : "Success");
+        expect(commands[0]?.type).toBe("thread.fork");
+        if (mode === "refused")
+          expect(commands[1]).toMatchObject({
+            type: "thread.delete",
+            threadId: thread.id,
+            onlyIfUnused: true,
+          });
+        else if (mode === "old-server") expect(launches).toHaveLength(0);
+        else
+          expect(launches[0]).toMatchObject({
+            reuseExistingThread: true,
+            threadId: thread.id,
+            workspaceStrategy: {
+              type: "worktree",
+              baseRef: mode === "worktree" ? "topic" : "HEAD",
+            },
+          });
+      }
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
   it.effect("distinguishes sending a selected queued message from resuming queue order", () =>
     Effect.gen(function* () {
       const commands: OrchestrationV2Command[] = [];

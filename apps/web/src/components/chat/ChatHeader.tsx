@@ -52,6 +52,7 @@ import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
+import { TemporaryThreadIndicator } from "./TemporaryThreadIndicator";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 interface ChatHeaderProps {
@@ -485,7 +486,12 @@ export const ChatHeader = memo(function ChatHeader({
           ) : null}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
-      {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
+      {isServerThread ? (
+        <>
+          <TemporaryThreadIndicator threadRef={activeThreadRef} canOperate={canOperateThread} />
+          <GuestShareIndicator threadRef={activeThreadRef} />
+        </>
+      ) : null}
     </div>
   );
 });

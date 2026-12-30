@@ -24,6 +24,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -539,6 +540,28 @@ describe("ThreadTitleRegenerationService", () => {
 
         const call = harness.generateThreadTitle.mock.calls[0]?.[0];
         assert.include(JSON.stringify(call), "Fix checkout timeouts");
+
+        // A temporary thread's title would outlive it in the other thread's title.
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`
+          UPDATE orchestration_v2_projection_threads
+          SET payload_json = json_set(payload_json, '$.temporary', json('true'))
+          WHERE thread_id = ${sourceThreadId}
+        `;
+        const againId = yield* armRegeneration({
+          command: "command:title:reference:temporary",
+          threadId,
+        });
+        yield* titleRegeneration.execute({
+          threadId,
+          requestId: againId,
+          kind: { type: "initial", messageId },
+        });
+        assert.lengthOf(harness.generateThreadTitle.mock.calls, 2);
+        assert.notInclude(
+          JSON.stringify(harness.generateThreadTitle.mock.lastCall),
+          "Fix checkout timeouts",
+        );
       }).pipe(Effect.provide(harness.layer));
     }),
   );

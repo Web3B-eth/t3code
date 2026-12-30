@@ -132,6 +132,7 @@ export interface ThreadLaunchInput {
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
   readonly toolOverrides?: ThreadToolOverrides;
+  readonly temporary?: boolean;
   /** The group a new thread starts in. */
   readonly group?: ThreadGroup;
   readonly workspaceStrategy: ThreadLaunchWorkspaceStrategy;
@@ -833,9 +834,13 @@ const make = Effect.gen(function* () {
         input.workspaceStrategy.type === "existing_worktree"
           ? input.workspaceStrategy.worktreePath
           : null;
+      // A branch outlives its thread, and a generated name tells what the conversation was about.
+      const namesBranch =
+        reused === undefined &&
+        (yield* threads.getThreadRecords(threadId, [])).thread.temporary !== true;
       // The agent waits for this LLM call; start it now so it overlaps fetch, checkout and setup.
       const branchName =
-        reused === undefined &&
+        namesBranch &&
         initialMessage !== undefined &&
         (input.workspaceStrategy.type === "worktree" || worktreePath !== null) &&
         branch !== null &&
@@ -1123,7 +1128,7 @@ const make = Effect.gen(function* () {
       }
 
       if (
-        reused === undefined &&
+        namesBranch &&
         worktreePath !== null &&
         branch !== null &&
         initialMessage !== undefined &&
@@ -1763,6 +1768,7 @@ const make = Effect.gen(function* () {
                 : { reviewPullRequest: input.reviewPullRequest }),
               ...(input.toolOverrides === undefined ? {} : { toolOverrides: input.toolOverrides }),
               ...(input.group === undefined ? {} : { group: input.group }),
+              ...(input.temporary === undefined ? {} : { temporary: input.temporary }),
               ...(input.importedNativeThread === undefined
                 ? {}
                 : { importedNativeThread: input.importedNativeThread }),

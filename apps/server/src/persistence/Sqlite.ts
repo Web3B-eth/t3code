@@ -21,6 +21,7 @@ import {
 import { missingDatabaseError } from "./databaseMigrationHead.ts";
 import { initializeV2Database } from "./initializeV2Database.ts";
 import * as ServerConfig from "../config.ts";
+import { keepTemporaryThreadsOutOfSearch } from "../orchestration-v2/messageSearchIndex.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 
 export const WAL_SIZE_LIMIT_BYTES = 128 * 1024 * 1024;
@@ -110,6 +111,8 @@ const makeLayerSetup = <E, R>(
       yield* sql`PRAGMA busy_timeout = 5000;`;
       const { latest } = yield* checkMigrations();
       yield* sql`PRAGMA foreign_keys = ON;`;
+      // Freed space otherwise keeps the text of deleted threads until SQLite reuses it.
+      yield* sql`PRAGMA secure_delete = ON;`;
       // FULL fsyncs every event commit; NORMAL syncs only at WAL checkpoints.
       // App crashes lose nothing; OS crashes or power loss can roll back post-checkpoint commits without corruption.
       yield* sql`PRAGMA synchronous = NORMAL;`;
@@ -138,6 +141,7 @@ const makeLayerSetup = <E, R>(
           yield* sql`PRAGMA temp_store = FILE;`;
           yield* migrate;
         }
+        yield* keepTemporaryThreadsOutOfSearch(sql);
         yield* sql`PRAGMA temp_store = MEMORY;`;
         // Collecting stats scans every page, and stale small-table stats cause scans after growth; use indexes by default.
         // Connections cache stats; reload after deleting them.

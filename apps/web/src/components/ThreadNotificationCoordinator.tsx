@@ -486,7 +486,8 @@ export function startThreadNotifications(
       threadId: thread.id,
       sideChatParentId: thread.lineage.sideChat ? thread.lineage.parentThreadId : null,
       title,
-      body: thread.title,
+      // The system's notification history outlives a temporary thread.
+      body: thread.temporary === true ? m(msg("Temporary thread")) : thread.title,
       visitedAtMs: thread.lastVisitedAt ? visitedAtMs(thread) : null,
       completion: kind === "completion",
     };

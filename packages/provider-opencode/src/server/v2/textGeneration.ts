@@ -9,6 +9,7 @@ import * as Stream from "effect/Stream";
 
 import { isProviderNativeImageAttachment } from "@t3tools/provider-core/server/attachmentPrompt";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import * as IsolatedServers from "./IsolatedServers.ts";
 import * as OpenCode2Server from "./OpenCode2Server.ts";
 import * as PromptImages from "./promptImages.ts";
 import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
@@ -231,25 +232,30 @@ const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (
 
 export const make = Effect.fn("OpenCode2TextGeneration.make")(function* () {
   const server = yield* OpenCode2Server.OpenCode2Server;
+  const isolatedServers = yield* IsolatedServers.IsolatedServers;
   const host = yield* ProviderHost.ProviderHost;
   const fileSystem = yield* FileSystem.FileSystem;
   const run: TextGenerationOperations.Runner = (input) =>
-    server
-      .withConnection((connection) => runOnServer(connection, input))
-      .pipe(
-        Effect.provideService(ProviderHost.ProviderHost, host),
-        Effect.provideService(FileSystem.FileSystem, fileSystem),
-        Effect.mapError((cause) =>
-          isTextGenerationError(cause)
-            ? cause
-            : new TextGenerationError({
-                operation: input.operation,
-                detail: "OpenCode text generation failed.",
-                cause,
-              }),
-        ),
-        Effect.flatMap((raw) => TextGenerationOperations.decodeJsonReply(input, "OpenCode", raw)),
-      );
+    (input.isolatedStorageDir === undefined
+      ? Effect.succeed(server)
+      : isolatedServers.serverFor(input.isolatedStorageDir)
+    ).pipe(
+      Effect.flatMap((lender) =>
+        lender.withConnection((connection) => runOnServer(connection, input)),
+      ),
+      Effect.provideService(ProviderHost.ProviderHost, host),
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.mapError((cause) =>
+        isTextGenerationError(cause)
+          ? cause
+          : new TextGenerationError({
+              operation: input.operation,
+              detail: "OpenCode text generation failed.",
+              cause,
+            }),
+      ),
+      Effect.flatMap((raw) => TextGenerationOperations.decodeJsonReply(input, "OpenCode", raw)),
+    );
   return TextGenerationOperations.fromRunner(
     "OpenCode2TextGeneration",
     TextGenerationOperations.withoutInvestigation("OpenCode", run),

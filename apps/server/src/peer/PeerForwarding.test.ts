@@ -516,6 +516,13 @@ const seedLaptopThreads = Layer.effectDiscard(
         interactionMode: "plan",
       }),
       {
+        ...liveThreadShell(ThreadId.make("thread:laptop-temporary"), {
+          runtimeMode: "full-access",
+        }),
+        title: "Private question",
+        temporary: true,
+      },
+      {
         ...liveThreadShell(ThreadId.make("thread:laptop-from-desk"), {
           runtimeMode: "full-access",
         }),
@@ -1065,6 +1072,30 @@ it.effect("runs any tool that takes a linked environment there", () =>
         threadId: "thread:laptop-full",
         runtimeMode: "full-access",
       });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a temporary thread leaves no copy or title in a linked environment", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { a, b, seen } = yield* setupLinked("full-access");
+      yield* Ref.set(b.bearers, []);
+      const launched = yield* a.call("thread:laptop-temporary", "t3_thread_launch", {
+        environmentId: box.environmentId,
+        projectId: boxProject,
+        title: "Private question",
+      });
+      expect(failureOf(launched)).toMatchObject({ code: "invalid_request" });
+      expect(yield* Ref.get(b.bearers)).toEqual([]);
+
+      const sent = yield* a.call("thread:laptop-temporary", "t3_thread_send", {
+        environmentId: box.environmentId,
+        threadId: boxThread,
+        message: "Carry on there.",
+      });
+      expect(sent.isError, JSON.stringify(sent.content)).toBe(false);
+      expect((yield* Ref.get(seen)).sends[0]?.linkedSender?.title).toBe("Temporary thread");
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

@@ -22,7 +22,8 @@ import { newThreadId } from "~/lib/utils";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { threadEnvironment } from "../../state/threads";
-import { waitForThreadShell } from "../../state/entities";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { readThreadShell, waitForThreadShell } from "../../state/entities";
 import { openRevertConfirm } from "./ChatOverlayHosts";
 import { assetEnvironment } from "../../state/assets";
 import { readEnvironmentScope } from "../../state/session";
@@ -181,6 +182,10 @@ export function useTimelineRewind(input: TimelineRewindInput) {
   const onConfirmRevertStable = useStableCallback(onConfirmRevert);
 
   const onForkFromRun = async (input: {
+    readonly continuation?: {
+      readonly modelSelection: ModelSelection;
+      readonly newWorktree: boolean;
+    };
     readonly sourceThreadId: ThreadId;
     readonly runId: RunId;
   }) => {
@@ -188,13 +193,15 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     const sourcePathname = (router.state.resolvedLocation ?? router.state.location).pathname;
     const targetThreadId = newThreadId();
     const targetThreadRef = scopeThreadRef(environmentId, targetThreadId);
+    const continuation = input.continuation;
     const result = await forkThreadFromRun({
       environmentId,
       input: {
         sourceThreadId: input.sourceThreadId,
         targetThreadId,
         runId: input.runId,
-        title: m(msg`${{ title: activeThread.title }} fork`),
+        ...(continuation ? { temporaryContinuation: continuation } : {}),
+        title: continuation ? activeThread.title : m(msg`${{ title: activeThread.title }} fork`),
       },
     });
     if (result._tag === "Failure") {
@@ -216,6 +223,13 @@ export function useTimelineRewind(input: TimelineRewindInput) {
             "The fork was created, but its thread data did not reach this client. Reconnect and try opening it from the sidebar.",
           ),
         ),
+      );
+      return;
+    }
+    if (continuation && readThreadShell(targetThreadRef)?.temporary !== true) {
+      setThreadError(
+        activeThread.id,
+        m(msg("This server did not create a temporary thread. Update it before continuing.")),
       );
       return;
     }
