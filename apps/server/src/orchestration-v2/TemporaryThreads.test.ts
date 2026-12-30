@@ -315,7 +315,18 @@ it.effect("only a kept thread may move to a provider without temporary threads",
     yield* move;
     // That provider may hold a copy now, which deleting could not reach.
     yield* setTemporary(threadId, true).pipe(Effect.flip);
-    assert.isFalse((yield* readThread(threadId)).temporary);
+    const moved = yield* readThread(threadId);
+    assert.isFalse(moved.temporary);
+    // It is an ordinary thread there, so nothing refuses to write its title.
+    const adapter = yield* (yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2).get(
+      unsupported,
+    );
+    const storage = yield* TemporaryThreadStorage.make;
+    assert.isUndefined(yield* TemporaryThreadStorage.directoryIn(storage, adapter, moved));
+    yield* TemporaryThreadStorage.directoryIn(storage, adapter, {
+      ...moved,
+      temporary: true,
+    }).pipe(Effect.flip);
   }).pipe(Effect.provide(layerTest)),
 );
 

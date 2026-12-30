@@ -2,6 +2,7 @@ import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -70,6 +71,22 @@ export class TemporaryThreadStorage extends Context.Reference<{
     finish: () => Effect.void,
   }),
 }) {}
+
+/**
+ * Where this provider keeps the thread: undefined for its ordinary storage, which a kept thread uses
+ * once it has moved to a provider without temporary threads.
+ */
+export const directoryIn = Effect.fn("TemporaryThreadStorage.directoryIn")(function* (
+  storage: Pick<Context.Service.Shape<typeof TemporaryThreadStorage>, "directoryFor">,
+  adapter: ProviderAdapter.ProviderAdapter["Service"],
+  thread: StoredThread | null,
+) {
+  if (thread?.temporary === undefined) return undefined;
+  const { sessions } = yield* adapter.getCapabilities();
+  if (sessions.temporaryThreads !== undefined) return yield* storage.directoryFor(thread);
+  if (!thread.temporary) return undefined;
+  return yield* new TemporaryThreadStorageError({ operation: "locate" });
+});
 
 export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;

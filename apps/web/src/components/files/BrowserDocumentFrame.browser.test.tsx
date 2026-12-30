@@ -15,6 +15,7 @@ import "~/index.css";
 import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { render } from "../../../test/render";
 
+import { type HtmlCommentTarget, useHtmlRenderComment } from "../chat/HtmlRenderComment";
 import { HtmlRenderDialog } from "../chat/HtmlRenderDialog";
 import { BrowserDocumentFrame, HtmlRenderDocument } from "./BrowserDocumentFrame";
 import { PreviewPositionKey } from "./previewPosition";
@@ -223,6 +224,55 @@ describe("HtmlRenderDocument", () => {
     await expect.element(note).not.toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
     expect(add).toHaveBeenCalledTimes(2);
+  });
+
+  it("ends Comment mode when the reader clicks elsewhere in a thread pop-out", async () => {
+    const popoutWindow = window.open("about:blank", "", "popup,width=480,height=320");
+    if (popoutWindow === null) throw new Error("expected pop-out window to open");
+    using _popout = { [Symbol.dispose]: () => popoutWindow.close() };
+    const commentTarget: HtmlCommentTarget = {
+      threadKey: "thread",
+      appearance: "light",
+      source: {
+        environmentId: EnvironmentId.make("environment-sketch"),
+        threadId: ThreadId.make("thread-sketch"),
+        messageId: MessageId.make("item-sketch"),
+      },
+      add: () => true,
+    };
+    const htmlRender = { attachmentId: "sketch", title: "Sketch", height: 200 };
+    function InlineSketch() {
+      const comment = useHtmlRenderComment({ htmlRender, commentTarget }, 400, 200);
+      return (
+        <>
+          <div ref={comment.watchInline}>
+            {comment.button}
+            {comment.overlay}
+          </div>
+          <input aria-label="Composer" />
+        </>
+      );
+    }
+    await using _screen = await render(
+      createPortal(
+        <OwnerWindowContext value={popoutWindow}>
+          <InlineSketch />
+        </OwnerWindowContext>,
+        popoutWindow.document.body,
+      ),
+      { router: false },
+    );
+    const { document: popout } = popoutWindow;
+    const PopoutPointerEvent = (popoutWindow as typeof window).PointerEvent;
+    const area = () => popout.querySelector('[role="group"]');
+
+    popout.querySelector<HTMLButtonElement>('button[aria-label="Comment"]')?.click();
+    await vi.waitFor(() => expect(area()).not.toBeNull());
+
+    popout
+      .querySelector("input")
+      ?.dispatchEvent(new PopoutPointerEvent("pointerdown", { bubbles: true }));
+    await vi.waitFor(() => expect(area()).toBeNull());
   });
 
   it("reports the rounded-up height at each frame width and ignores other windows", async () => {
