@@ -1081,12 +1081,19 @@ it.effect("a temporary thread leaves no copy or title in a linked environment", 
     Effect.gen(function* () {
       const { a, b, seen } = yield* setupLinked("full-access");
       yield* Ref.set(b.bearers, []);
-      const launched = yield* a.call("thread:laptop-temporary", "t3_thread_launch", {
-        environmentId: box.environmentId,
-        projectId: boxProject,
-        title: "Private question",
-      });
-      expect(failureOf(launched)).toMatchObject({ code: "invalid_request" });
+      const prompt = "Private question";
+      for (const [name, args] of [
+        ["t3_thread_launch", { title: prompt }],
+        ["schedule_task", { prompt, schedule: { type: "interval", everyMs: 3_600_000 } }],
+        ["schedule_task", { scheduledTaskId: "task:box", prompt }],
+      ] as const) {
+        const refused = yield* a.call("thread:laptop-temporary", name, {
+          environmentId: box.environmentId,
+          projectId: boxProject,
+          ...args,
+        });
+        expect(failureOf(refused)?.message, name).toContain("This thread is temporary");
+      }
       expect(yield* Ref.get(b.bearers)).toEqual([]);
 
       const sent = yield* a.call("thread:laptop-temporary", "t3_thread_send", {
